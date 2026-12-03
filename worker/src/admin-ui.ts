@@ -5828,7 +5828,7 @@ function usageRender() {
   // ---- 表格 ----
   const cols = USAGE_COLS.filter((c) => c.fixed || usageState.cols[c.key]);
   const delTh = canDel ? '<th class="col-sel"><input type="checkbox" id="u-all" title="全选本页"></th>' : '';
-  const head = delTh + cols.map((c) => '<th>' + esc(c.label) + '</th>').join('') + '<th>操作</th>';
+  const head = delTh + cols.map((c) => '<th>' + esc(c.label) + '</th>').join('') + '<th class="ops-sticky">操作</th>';
   const logs = d.logs || [];
   const tbody = logs.length
     ? logs.map((l, i) =>
@@ -5836,7 +5836,7 @@ function usageRender() {
           ? '<td class="col-sel"><input type="checkbox" class="u-row" data-id="' + esc(l.id) + '"></td>'
           : '') +
         cols.map((c) => usageCell(c.key, l)).join('') +
-          '<td><button class="btn sm" data-detail="' + i + '">详情</button></td></tr>'
+          '<td class="ops-sticky"><button class="btn sm" data-detail="' + i + '">详情</button></td></tr>'
       ).join('')
     : '<tr><td colspan="' + (cols.length + 1 + (canDel ? 1 : 0)) + '" class="empty">没有符合条件的请求记录</td></tr>';
 
