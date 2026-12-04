@@ -1,0 +1,4 @@
+/.wrangler/
+/.e2e-*/
+/.dev.vars*
+/.env*

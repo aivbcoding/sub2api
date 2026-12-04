@@ -634,6 +634,14 @@ check('IS_ADMIN 由 /me 与 /login 两处同步',
 const usageRenderIdx = inline.indexOf('function usageRender');
 const urBody = usageRenderIdx === -1 ? '' : (bodyFrom(inline, usageRenderIdx) ?? '');
 check('请求日志: 抠到 usageRender()', urBody.length > 800, 'len=' + urBody.length);
+check('请求日志: 操作表头和详情单元格均固定在右侧',
+  urBody.includes('<th class="ops-sticky">操作</th>') &&
+  urBody.includes('<td class="ops-sticky"><button class="btn sm" data-detail="') &&
+  urBody.includes('<div class="table-wrap"><table>'));
+const opsStickyCss = html.match(/th\.ops-sticky,\s*td\.ops-sticky\s*\{([^}]+)\}/)?.[1] ?? '';
+check('CSS: 操作列在表格滚动容器右侧固定',
+  /position:\s*sticky\s*;/.test(opsStickyCss) && /right:\s*0\s*;/.test(opsStickyCss) &&
+  /\.table-wrap\s*\{[^}]*overflow-x:\s*auto\s*;/.test(html));
 check('请求日志: 删除控件只在超管时渲染', /const\s+canDel\s*=\s*IS_ADMIN;/.test(urBody));
 check('请求日志: 行复选框 + 表头全选框',
   /class="u-row"/.test(urBody) && /id="u-all"/.test(urBody));

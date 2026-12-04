@@ -42,6 +42,7 @@ import {
 import { handleAdminApi, handleRegister, getRegisterConfig } from './admin-api';
 import { sendVerifyCode } from './verify-code';
 import { renderAdminPage } from './admin-ui';
+import { renderHomePage } from './home-ui';
 
 export { AccountCoordinator } from './durable-object';
 
@@ -155,6 +156,17 @@ export default {
         200,
         corsHeaders(request, env),
       );
+    }
+
+    // 公开首页只匹配这两个路径，保留 /home/v1/... 作为可能的网关入口。
+    if (pathname === '/home' || pathname === '/home/') {
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        return renderHomePage(request.method === 'HEAD');
+      }
+      return errorResponse(405, 'invalid_request_error', 'Method not allowed.', undefined, {
+        allow: 'GET, HEAD, OPTIONS',
+        'cache-control': 'no-store',
+      });
     }
 
     // ---- 控制台 (页面) ----
