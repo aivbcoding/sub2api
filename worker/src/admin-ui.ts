@@ -1663,10 +1663,26 @@ function renderDenied(page) {
     '</div></div>';
 }
 
-$('#btn-logout').addEventListener('click', async () => {
-  try { await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) { /* ignore */ }
-  showLogin();
-});
+// 主动退出回到公开首页；会话失效、改密等需要重新登录的流程仍用 showLogin()。
+let logoutPending = false;
+async function logoutToHome(event) {
+  if (logoutPending) return;
+  const button = event.currentTarget;
+  logoutPending = true;
+  button.disabled = true;
+  try {
+    const res = await fetch('/api/admin/logout', {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+    });
+    if (!res.ok) throw new Error('Logout failed');
+    window.location.replace('/home');
+  } catch (e) {
+    logoutPending = false;
+    button.disabled = false;
+    toast('退出登录失败，请重试。', 'err');
+  }
+}
+$('#btn-logout').addEventListener('click', logoutToHome);
 
 $('#login-btn').addEventListener('click', doLogin);
 $('#login-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
@@ -6748,7 +6764,7 @@ PAGES.settings = async () => {
       '</div></div>' +
 
     '<div class="panel"><div class="panel-title">退出登录</div>' +
-      '<div style="padding:16px"><button class="btn danger" id="btn-logout">退出登录</button></div></div>';
+      '<div style="padding:16px"><button class="btn danger" id="btn-settings-logout">退出登录</button></div></div>';
 
   $('#btn-pwd').addEventListener('click', async () => {
     const p1 = $('#s-pwd').value, p2 = $('#s-pwd2').value;
@@ -6798,10 +6814,7 @@ PAGES.settings = async () => {
     }
   });
 
-  $('#btn-logout').addEventListener('click', async () => {
-    await fetch('/api/admin/logout', { method: 'POST' });
-    showLogin();
-  });
+  $('#btn-settings-logout').addEventListener('click', logoutToHome);
 };
 
 // ======================= 启动 =======================

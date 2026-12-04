@@ -1,11 +1,13 @@
-// Public landing page. Its data comes only from existing, same-origin public endpoints.
+// Public landing page. Public status reads and account actions stay on the current origin.
+import { HOME_AUTH_CSS, HOME_AUTH_HTML, HOME_AUTH_JS } from './home-auth';
+
 export function renderHomePage(head: boolean): Response {
   const nonce = crypto.randomUUID().replace(/-/g, '');
   return new Response(head ? null : HOME_HTML.replace('__HOME_NONCE__', nonce), {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
-      'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+      'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
@@ -35,8 +37,9 @@ const HOME_HTML = String.raw`<!doctype html>
 .resources{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:20px;padding:49px 0 60px}.panel{min-width:0;border:1px solid var(--line);border-radius:15px;background:#fff;padding:24px;box-shadow:0 5px 16px #1d524807}.panel h2{font-size:21px;line-height:1.3}.panel p{margin-top:7px;color:var(--muted);font-size:13px}.steps{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:13px}.steps li{display:grid;grid-template-columns:27px minmax(0,1fr);gap:9px;align-items:start;color:var(--muted);font-size:13px}.steps b{display:grid;place-items:center;width:24px;height:24px;border-radius:7px;background:var(--mint);color:var(--strong);font:650 12px/1 var(--mono)}.steps strong{color:var(--ink)}.steps a{color:var(--teal);text-decoration:underline;text-underline-offset:3px}.api-list{list-style:none;padding:0;margin:15px 0 0;display:grid;grid-template-columns:1fr;gap:0}.api-list li{display:flex;align-items:baseline;gap:9px;padding:6px 0;border-top:1px solid #edf2f1;min-width:0;font:12px/1.55 var(--mono)}.api-list code{overflow-wrap:anywhere}.api-list .verb{min-width:36px;color:var(--strong);font-weight:750}.footer{background:#fbfefd;border-top:1px solid #e1eeeb}.foot{min-height:63px;display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--muted);font-size:12px}.foot-links{display:flex;gap:18px;flex-wrap:wrap}.foot a:hover{color:var(--teal)}
 @media(max-width:960px){.wrap{width:calc(100% - 48px)}.hero-layout{gap:32px;padding-top:55px;padding-bottom:36px}.hero h1{font-size:clamp(33px,5.05vw,48px)}.nav{gap:17px}.hero::after{left:50%}.term-copy{min-height:29px}}
 @media(max-width:730px){.wrap{width:calc(100% - 36px)}.top{min-height:60px;gap:10px}.nav{display:none}.brand{font-size:18px;gap:7px}.brand-icon{width:32px;height:32px}.head-actions{gap:10px}.head-login{font-size:13px}.btn--small{min-height:35px;padding:0 9px}.hero-layout{grid-template-columns:minmax(0,1fr);padding-top:39px;padding-bottom:23px;gap:25px}.hero h1{font-size:clamp(33px,8.4vw,52px);margin:15px 0 12px}.intro{font-size:14px}.hero-actions{margin-top:18px}.signup{margin-top:11px}.hero::after{width:300px;height:300px;top:68px;left:56%}.terminal{border-radius:13px}.code{min-height:153px;font-size:11.5px;padding:13px 12px}.terminal-top,.term-footer{padding-inline:12px}.tabs{padding:8px 10px}.connection{flex-wrap:wrap;gap:7px;padding:10px 11px}.connection-field{flex:1 1 100%;gap:7px;flex-wrap:wrap}.status-area{justify-content:flex-start}.features{padding-top:20px;padding-bottom:33px}.feature-grid,.resources{grid-template-columns:minmax(0,1fr);gap:10px}.feature{padding:15px;display:grid;grid-template-columns:39px minmax(0,1fr);column-gap:11px;align-items:start}.feature-icon{width:39px;height:39px;margin:0;grid-row:span 2}.feature p{margin-top:3px}.protocols{padding:29px 0}.resources{padding:29px 0 36px}.panel{padding:18px}.foot{padding:14px 0;flex-wrap:wrap}}
-@media(max-width:360px){.wrap{width:calc(100% - 28px)}.head-login{display:none}.hero h1{font-size:31px}.hero-actions .btn{padding-inline:12px}.term-title{font-size:11px}}
+@media(max-width:360px){.wrap{width:calc(100% - 28px)}.hero h1{font-size:31px}.hero-actions .btn{padding-inline:12px}.term-title{font-size:11px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+${HOME_AUTH_CSS}
 </style>
 </head>
 <body>
@@ -44,7 +47,7 @@ const HOME_HTML = String.raw`<!doctype html>
   <div class="wrap top">
     <a class="brand" href="/home" aria-label="sub2api 首页"><span class="brand-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/></svg></span>sub2api</a>
     <nav class="nav" aria-label="首页导航"><a href="/home" aria-current="page">首页</a><a href="#protocols">支持协议</a><a href="#quickstart">接入指南</a><a href="#api">API 接口</a></nav>
-    <div class="head-actions"><a class="head-login" href="/login">登录</a><a class="btn btn--small btn--primary" href="/">控制台 <span aria-hidden="true">→</span></a></div>
+    <div class="head-actions"><a class="head-login" href="/login" data-home-auth="login" aria-haspopup="dialog">登录</a><a class="btn btn--small btn--primary" href="/">控制台 <span aria-hidden="true">→</span></a></div>
   </div>
 </header>
 <main>
@@ -55,7 +58,7 @@ const HOME_HTML = String.raw`<!doctype html>
         <h1 id="hero-title">一个接口，<span>接入多种 AI 模型</span></h1>
         <p class="intro">一个网关对接 OpenAI、Anthropic 与 Gemini 兼容接口。使用同一把 API Key，按账户权限调用模型，并在控制台查看额度和用量。</p>
         <div class="hero-actions"><a class="btn btn--primary" href="/">进入控制台 <span aria-hidden="true">→</span></a><a class="btn btn--secondary" href="#quickstart">查看接入指南</a></div>
-        <div class="signup" role="status"><span id="registration-note">正在读取注册设置</span><a id="register-link" href="/register" hidden>申请注册&nbsp; →</a></div>
+        <div class="signup" role="status"><span id="registration-note">正在读取注册设置</span><a id="register-link" href="/register" data-home-auth="register" aria-haspopup="dialog" hidden>申请注册&nbsp; →</a></div>
       </div>
       <div class="terminal" aria-label="API 调用示例">
         <div class="terminal-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">API 请求示例 · cURL</span><button type="button" class="term-copy" id="copy-example" disabled><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>复制示例</span></button></div>
@@ -90,8 +93,9 @@ const HOME_HTML = String.raw`<!doctype html>
     <section class="panel" id="api" aria-labelledby="api-title"><h2 id="api-title">部署中的 API 接口</h2><p id="api-note" role="status">正在读取当前站点声明的接口…</p><ul id="endpoint-list" class="api-list" aria-label="公开接口路径"></ul></section>
   </div>
 </main>
-<footer class="footer"><div class="wrap foot"><span>sub2api · 统一 AI API 网关</span><div class="foot-links"><a href="/health">健康检查</a><a href="/api/info">公开服务信息</a><a href="/login">登录</a></div></div></footer>
-<noscript><div class="wrap">服务状态和示例需启用 JavaScript；也可直接 <a href="/login">登录</a> 或查看 <a href="/api/info">服务信息</a>。</div></noscript>
+<footer class="footer"><div class="wrap foot"><span>sub2api · 统一 AI API 网关</span><div class="foot-links"><a href="/health">健康检查</a><a href="/api/info">公开服务信息</a><a href="/login" data-home-auth="login" aria-haspopup="dialog">登录</a></div></div></footer>
+<noscript><div class="wrap">服务状态和示例需启用 JavaScript；也可直接 <a href="/login">登录</a>、<a href="/register">注册</a> 或查看 <a href="/api/info">服务信息</a>。</div></noscript>
+${HOME_AUTH_HTML}
 <script nonce="__HOME_NONCE__">
 (function () {
   'use strict';
@@ -171,14 +175,7 @@ const HOME_HTML = String.raw`<!doctype html>
     }
   }).catch(() => { badge.dataset.state = 'unknown'; badge.textContent = '状态暂不可用'; });
 
-  const registration = byId('registration-note');
-  readPublic('/api/admin/register').then((config) => {
-    if (config.enabled === false) { registration.textContent = '自助注册暂未开放'; return; }
-    if (config.enabled !== true) throw new Error('Unexpected registration config');
-    const status = config.auto_approve === false ? '注册开放 · 提交后需审核' : '自助注册开放';
-    registration.textContent = status + (config.verification_required === true ? ' · 需要验证码' : '');
-    byId('register-link').hidden = false;
-  }).catch(() => { registration.textContent = '暂无法读取注册设置'; });
+${HOME_AUTH_JS}
 
   const apiNote = byId('api-note');
   readPublic('/api/info').then((info) => {

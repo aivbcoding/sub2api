@@ -21,6 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcPath = resolve(here, '../src/admin-ui.ts');
@@ -595,6 +596,44 @@ check('init 里先读 ?next= 再 showLogin(顺序反了 next 会被 URL 改写�
   const callLogin = seg.indexOf('showLogin();');
   return readNext >= 0 && callLogin > readNext;
 })());
+
+// 主动退出回公开首页，区别于会话过期或改密后的重新登录。
+const logoutIdx = inline.indexOf('async function logoutToHome(event)');
+const logoutBody = logoutIdx < 0 ? null : bodyFrom(inline, logoutIdx);
+check('顶栏与系统设置的退出按钮有独立 ID，复用同一处理函数',
+  (html.match(/id="btn-logout"/g) || []).length === 1 &&
+  (html.match(/id="btn-settings-logout"/g) || []).length === 1 &&
+  inline.includes("$('#btn-logout').addEventListener('click', logoutToHome)") &&
+  inline.includes("$('#btn-settings-logout').addEventListener('click', logoutToHome)"));
+check('存在主动退出处理函数', !!logoutBody);
+if (logoutBody) {
+  const actions = [], notices = [];
+  let settle, rejectRequest;
+  const logout = runInNewContext('let logoutPending = false; (async function logoutToHome(event) {' + logoutBody + '})', {
+    fetch(path, options) {
+      actions.push([path, options.method, options.credentials]);
+      return new Promise((resolve, reject) => { settle = resolve; rejectRequest = reject; });
+    },
+    window: { location: { replace(path) { actions.push(path); } } },
+    toast(message, type) { notices.push([message, type]); },
+  });
+  const top = { disabled: false }, settings = { disabled: false };
+  const first = logout({ currentTarget: top });
+  await logout({ currentTarget: settings });
+  check('等待同域退出请求完成，不提前跳转或重复请求',
+    top.disabled && actions.length === 1 && actions[0].join(' ') === '/api/admin/logout POST same-origin');
+  settle({ ok: false });
+  await first;
+  check('退出接口失败时留在原页，并恢复按钮', !top.disabled && actions.length === 1 && notices[0]?.[1] === 'err');
+  const second = logout({ currentTarget: settings });
+  rejectRequest(new Error('network error'));
+  await second;
+  check('网络异常时不跳转，允许重试', !settings.disabled && actions.length === 2 && notices.length === 2);
+  const last = logout({ currentTarget: settings });
+  settle({ ok: true });
+  await last;
+  check('退出成功后替换当前地址为同域 /home', actions.length === 4 && actions[3] === '/home' && notices.length === 2);
+}
 
 // ---------- 11. 批量删除(请求日志 / 操作审计, 2026-09-22) ----------
 // 用户要求: 「请求日志 / 操作审计 新增超级管理员可以删除的功能; 删除可以多选、全选;

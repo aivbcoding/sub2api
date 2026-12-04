@@ -188,7 +188,11 @@ async function home(base, label) {
   const markup = await page.text();
   assert.match(markup, /<title>sub2api · 统一 AI API 网关<\/title>/);
   assert.ok(markup.includes('<script nonce="' + nonce + '">'));
-  assert.ok(markup.includes('href="/login"') && markup.includes('href="/register"'));
+  assert.ok(markup.includes('href="/login" data-home-auth="login"'));
+  assert.ok(markup.includes('href="/register" data-home-auth="register"'));
+  assert.match(markup, /<dialog[^>]+id="home-auth"/);
+  assert.match(markup, /data-auth-switch="register">立即注册/);
+  assert.match(markup, /data-auth-switch="login">立即登录/);
   assert.ok(!markup.includes(key) && !markup.includes('admin@example.invalid'));
   const head = await request(base, '/home/', { method: 'HEAD' });
   assert.equal(head.status, 200);
