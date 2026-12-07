@@ -78,6 +78,9 @@ console.log('\n[2] 后台/运维路径 —— 绝不能被当成入口路径');
 check('/admin/accounts', mod.splitEntryPrefix('/admin/accounts'), null);
 check('/api/admin/accounts', mod.splitEntryPrefix('/api/admin/accounts'), null);
 check('/health', mod.splitEntryPrefix('/health'), null);
+check('/registration is a console page only at its exact path', mod.splitEntryPrefix('/registration'), null);
+check('Existing /registration/v1 entry keeps its gateway routing', mod.splitEntryPrefix('/registration/v1/models'),
+  { seg: 'registration', rest: '/v1/models' });
 
 console.log('\n[3] 入口路径命中 —— 拆出 seg + 剥离后的真实路径');
 check('/sensenova/v1/chat/completions',

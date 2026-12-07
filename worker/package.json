@@ -15,9 +15,9 @@
     "db:backfill-pwd": "node tools/backfill-user-passwords.mjs",
     "db:migrate-admin": "node tools/migrate-admin-accounts.mjs",
     "db:migrate-announce": "node tools/migrate-announcements.mjs",
-    "db:migrate-verify": "wrangler d1 execute sub2api --file=./schema/schema-email-verify.sql --remote -y",
     "db:migrate-balance": "wrangler d1 execute sub2api --file=./schema/schema-balance-log.sql --remote -y",
     "db:migrate-balance:local": "wrangler d1 execute sub2api --file=./schema/schema-balance-log.sql --local -y",
+    "db:migrate-invites:local": "wrangler d1 execute sub2api --file=./schema/schema-registration-invites.sql --local -y && wrangler d1 execute sub2api --file=./schema/schema-registration-invite-short-codes.sql --local -y && wrangler d1 execute sub2api --file=./schema/schema-registration-invite-deletions.sql --local -y && wrangler d1 execute sub2api --file=./schema/schema-registration-invite-numbers.sql --local -y",
     "typecheck": "tsc --noEmit",
     "check:ui": "node tools/check-admin-ui.mjs",
     "check:nav": "node tools/test-nav-guard.mjs",
@@ -67,6 +67,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260917.1",
+    "@types/node": "^22.20.7",
     "typescript": "^5.7.2",
     "wrangler": "^4.134.0"
   }

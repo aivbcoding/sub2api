@@ -160,6 +160,142 @@ for (const p of pages) {
   );
 }
 
+// 注册管理需在真实页面脚本中渲染、绑定行操作；只检查按钮文案不够。
+console.log('\n[注册管理] 邀请码展示、复制和批量删除');
+const invitePage = pages.find((p) => p.name === 'registration');
+const inviteBody = invitePage ? bodyFrom(inline, invitePage.at) : null;
+const dismissIndex = inline.indexOf('function registrationInviteDismiss(');
+const dismissBody = dismissIndex < 0 ? null : bodyFrom(inline, dismissIndex);
+const inviteBatchIndex = inline.indexOf('function bindBatchDelete(');
+const inviteBatchBody = inviteBatchIndex < 0 ? null : bodyFrom(inline, inviteBatchIndex);
+check('存在注册管理页面和删除确认脚本', !!inviteBody && !!dismissBody && !!inviteBatchBody);
+if (inviteBody && dismissBody && inviteBatchBody) {
+  const full = ['aB3cD7', 'xY8zA1'];
+  let fixture = [
+    { id: 11, display_number: 1, status: 'ready', code: full[0] },
+    { id: 22, display_number: 2, status: 'used', code: full[1] },
+    { id: 33, display_number: 3, status: 'revoked', code: null, code_hint: 'ABCD1234' },
+  ];
+  const rowClicks = new Map(), copied = [], requests = [], notices = [];
+  const elements = new Map();
+  const element = (id) => {
+    if (!elements.has(id)) elements.set(id, {
+      value: '', innerHTML: '', events: {}, disabled: false, isConnected: true,
+      addEventListener(type, listener) { this.events[type] = listener; },
+    });
+    return elements.get(id);
+  };
+  const list = element('#reg-invite-list');
+  Object.defineProperty(list, 'innerHTML', {
+    get() { return this.markup ?? ''; },
+    set(value) { this.markup = value; this.boxes = null; },
+  });
+  list.querySelectorAll = function (selector) {
+    if (selector === '.reg-invite-row') {
+      return this.boxes ??= [...this.innerHTML.matchAll(/class="reg-invite-row" data-id="(\d+)"/g)].map(([, id]) => ({
+        dataset: { id }, checked: false, events: {},
+        addEventListener(type, handler) { this.events[type] = handler; },
+      }));
+    }
+    const action = /^\[data-invite-(copy|edit|revoke|delete)\]$/.exec(selector)?.[1];
+    if (!action) return [];
+    const attr = new RegExp('data-invite-' + action + '="(\\d+)"', 'g');
+    const datasetKey = 'invite' + action[0].toUpperCase() + action.slice(1);
+    return [...this.innerHTML.matchAll(attr)].map(([, index]) => ({
+      dataset: { [datasetKey]: index },
+      addEventListener(type, handler) { if (type === 'click') rowClicks.set(action + ':' + index, handler); },
+    }));
+  };
+  let modal;
+  const run = runInNewContext('function bindBatchDelete(o) {' + inviteBatchBody + '}\n' +
+    'function registrationInviteDismiss(row, tok, refresh, removeRecord) {' + dismissBody + '}\n(async () => {' + inviteBody + '})', {
+    $: element, navTok: () => 1, gone: () => false, loadingHTML: () => '', URLSearchParams,
+    esc: (s) => String(s ?? '').replaceAll('<', '&lt;'), fmtTime: () => '—',
+    async api(path, opts) {
+      requests.push([path, opts]);
+      if (path === '/registration') return { enabled: true };
+      if (path === '/registration-invites/22/record' && opts?.method === 'DELETE') {
+        fixture = fixture.filter(row => row.id !== 22);
+        return { ok: true };
+      }
+      if (path === '/registration-invites/11' && opts?.method === 'DELETE') return { ok: true };
+      if (path === '/registration-invites' && opts?.method === 'DELETE') {
+        fixture = [];
+        return { ok: true, deleted: 1, skipped: 1 };
+      }
+      return { invites: fixture, total: fixture.length, page_size: 20 };
+    },
+    copyText: (code) => copied.push(code),
+    openModal(title, body, controls) {
+      modal = { title, body, controls };
+      elements.delete('#invite-dismiss-yes');
+      elements.delete('#m-del');
+    },
+    closeModal() { modal = null; },
+    toast: (message) => notices.push(message),
+  });
+  await run();
+  check('完整邀请码均显示，旧手工长码只显示尾号',
+    full.every((code) => list.innerHTML.includes('>' + code + '</code>')) && list.innerHTML.includes('…ABCD1234'));
+  rowClicks.get('copy:0')?.(); rowClicks.get('copy:1')?.();
+  check('每行复制准确保留大小写，旧码尾号不提供复制',
+    !rowClicks.has('copy:2') && JSON.stringify(copied) === JSON.stringify(full));
+  check('三种状态均可删除，只有未使用码可撤销',
+    ['delete:0', 'delete:1', 'delete:2', 'revoke:0'].every(key => rowClicks.has(key)) &&
+    !rowClicks.has('revoke:1') && !rowClicks.has('revoke:2'));
+  const beforeDelete = requests.length;
+  rowClicks.get('delete:1')?.();
+  check('删除弹窗标明编号及影响，确认前不请求', modal?.title === '删除邀请码 #2' &&
+    modal.controls.includes('确认删除') && modal.body.includes('已注册账号及其绑定不受影响') && requests.length === beforeDelete);
+  element('#invite-dismiss-cancel').events.click?.();
+  check('取消不删除记录', modal === null && requests.length === beforeDelete);
+  rowClicks.get('delete:1')?.();
+  const deleteClick = element('#invite-dismiss-yes').events.click;
+  await Promise.all([deleteClick?.(), deleteClick?.()]);
+  check('确认仅发送一次删除，列表刷新并保留其他码',
+    requests.filter(([path, opts]) => path === '/registration-invites/22/record' && opts?.method === 'DELETE').length === 1 &&
+    !list.innerHTML.includes('>' + full[1] + '</code>') && list.innerHTML.includes('>' + full[0] + '</code>') &&
+    notices.includes('邀请码已删除') && modal === null);
+  rowClicks.get('revoke:0')?.();
+  const revokePrompt = modal?.controls.includes('确认撤销');
+  await element('#invite-dismiss-yes').events.click?.();
+  check('撤销保留原接口，不走删除记录接口', revokePrompt &&
+    requests.some(([path, opts]) => path === '/registration-invites/11' && opts?.method === 'DELETE') && notices.includes('邀请码已撤销'));
+
+  const batch = element('#reg-invite-batch-delete');
+  const selectAll = element('#reg-invite-select-all');
+  const boxes = list.querySelectorAll('.reg-invite-row');
+  check('邀请列表显示可回收编号，复选框保存不变的内部 ID',
+    list.innerHTML.includes('<td>1</td>') && list.innerHTML.includes('aria-label="选择邀请码 #3"') &&
+    JSON.stringify(boxes.map(b => b.dataset.id)) === '["11","33"]' && batch.disabled);
+  boxes[0].checked = true;
+  boxes[0].events.change();
+  check('单选显示半选和计数', selectAll.indeterminate && !selectAll.checked && batch.textContent === '删除选中 (1)');
+  selectAll.checked = true;
+  selectAll.events.change();
+  check('表头只全选当前页', boxes.every(b => b.checked) && !selectAll.indeterminate && batch.textContent === '删除选中 (2)');
+  const beforeBatch = requests.length;
+  batch.events.click();
+  check('批量删除确认列出显示编号，取消前不发请求', modal?.title === '确认删除' &&
+    modal.body.includes('#1、#3') && modal.body.includes('空缺编号可分配给新邀请码') && requests.length === beforeBatch);
+  element('#m-cancel').events.click();
+  check('批量删除可取消，保留已选项', modal === null && requests.length === beforeBatch && boxes.every(b => b.checked));
+  batch.events.click();
+  const confirmBatch = element('#m-del').events.click;
+  await Promise.all([confirmBatch(), confirmBatch()]);
+  const batchRequests = requests.filter(([path, opts]) => path === '/registration-invites' && opts?.method === 'DELETE');
+  check('批量删除只发一次且提交内部 ID，不误删复用编号', batchRequests.length === 1 &&
+    JSON.stringify(JSON.parse(batchRequests[0][1].body).ids) === '[11,33]');
+  check('批量删除反馈删除、跳过数量并刷新空表', notices.some(m => m.includes('已删除 1 条邀请码，跳过 1 条')) &&
+    batch.disabled && list.innerHTML.includes('colspan="11"') && list.innerHTML.includes('没有符合条件的邀请码'));
+
+  element('#reg-invite-q').value = full[0];
+  element('#reg-invite-filter').events.submit({ preventDefault() {} });
+  const [path, opts] = requests.at(-1);
+  check('搜索完整邀请码使用请求体，大小写不变且不放入网址',
+    path === '/registration-invites/search' && opts?.method === 'POST' && JSON.parse(opts.body).q === full[0]);
+}
+
 // ---------- 5. 审计分页结构 ----------
 console.log('\n[3] 操作审计分页');
 const auditPage = pages.find((p) => p.name === 'audit');

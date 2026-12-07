@@ -17,7 +17,12 @@
 
 import { auditLog, hashPassword, parseMenus, type AdminAuthResult } from './admin-auth';
 import type { AccountRow, AuthContext, Env } from './types';
-import { isTurnstileConfigured, verifyTurnstile, verifyCode } from './verify-code';
+import {
+  claimRegistrationInvite, findRegistrationInvite, handleRegistrationInvites, INVITE_INVALID,
+  isInviteUniqueConflict, normalizeInviteCode, registrationClientIp, registrationInviteKey, REGISTER_EMAIL_RE,
+  shortInviteRetryAfter, type InviteClaim,
+} from './registration-invites';
+import { wechatInviteConfigured } from './wechat-invite';
 import {
   BUILTIN_PLATFORMS,
   DEFAULT_BASE_URLS,
@@ -136,6 +141,7 @@ export const MENU_CATALOG: { key: string; label: string }[] = [
   { key: 'audit', label: '操作审计' },
   { key: 'announce', label: '公告管理' },
   { key: 'roles', label: '角色权限' },
+  { key: 'registration', label: '注册管理' },
   { key: 'settings', label: '设置' },
 ];
 
@@ -170,6 +176,8 @@ export const MENUS_BY_RESOURCE: Record<string, string> = {
   usage: 'usage',
   audit: 'audit',
   settings: 'settings',
+  registration: 'registration',
+  'registration-invites': 'registration',
   models: 'models',
   // /sticky/clear 是账号调度粘滞位的清理入口, 归属「上游账号」
   sticky: 'accounts',
@@ -292,6 +300,10 @@ export async function handleAdminApi(
         return await handleAnnouncements(env, method, id, body, auth, req, parts);
       case 'settings':
         return await handleSettings(env, method, body, auth, req);
+      case 'registration':
+        return await handleRegistrationSettings(env, method, parts, body, auth, req);
+      case 'registration-invites':
+        return await handleRegistrationInvites(env, method, parts, body, auth, req);
       case 'models':
         return await handleModelPricing(env, method, body, auth, req);
       case 'roles':
@@ -1383,15 +1395,13 @@ async function handleUsers(
  *   - usage_logs 里的计费记录(user_id/api_key_id 仍指向已删用户, 统计里还在)
  *   - api_keys 里的 key(客户端拿 key 一调又会 401/404, 徒增困惑)
  * 而 key 一删, usage_logs.api_key_id 就成了孤儿 —— 所以必须连同
- * usage_logs / usage_billing_dedup / user_checkins / 邮箱验证码 一起清。
+ * usage_logs / usage_billing_dedup / user_checkins 一起清。
  *
  * 删除范围(与前端确认框文案一致, 改这里必改 delUser):
  *   - api_keys            (该用户的全部 Key, 物理删)
  *   - usage_logs          (该用户的全部使用日志)
  *   - usage_billing_dedup (该用户 Key 的计费幂等记录)
  *   - user_checkins       (签到记录)
- *   - email_verify_codes  (该邮箱的验证码)
- *   - email_verify_send_logs (该邮箱的验证码发送日志)
  *
  * 🚨 审计日志(admin_audit_logs)不删 —— 审计的意义就在于"删过什么、谁删的"
  *    要留痕, 级联删除审计会自己消灭自己。
@@ -1462,18 +1472,7 @@ async function deleteUserCascade(
     env.DB.prepare(`DELETE FROM user_checkins WHERE user_id = ?1`).bind(id),
   );
 
-  // ---- 5. 邮箱验证码 + 发送日志(按该用户邮箱; 发送日志按 request_id 反查, 不需要算 hash) ----
-  statements.push(
-    env.DB.prepare(`DELETE FROM email_verify_codes WHERE email_normalized = ?1`).bind(email.toLowerCase()),
-  );
-  statements.push(
-    env.DB.prepare(
-      `DELETE FROM email_verify_send_logs
-        WHERE request_id IN (SELECT request_id FROM email_verify_codes WHERE email_normalized = ?1)`,
-    ).bind(email.toLowerCase()),
-  );
-
-  // ---- 6. 最后删用户本体(物理删) ----
+  // ---- 5. 最后删用户本体(物理删) ----
   statements.push(
     env.DB.prepare(`DELETE FROM users WHERE id = ?1 AND deleted_at IS NULL`).bind(id),
   );
@@ -3933,18 +3932,10 @@ async function getAudit(
 // 公开注册
 // ============================================================
 //
-// 与登录一样是**公开**接口(不需要会话)。三条安全硬约束:
-//   1. **特权字段一律服务端决定** —— 请求体只认 email / username / password。
-//      role 硬编码 'user'、balance 0、platform_access 空。漏一处 ⇒ 传 role='admin'
-//      就能注册出管理员, 而网关对 admin **跳过余额检查**(index.ts), 等于白送上游额度。
-//   2. **开关在服务端** —— registration_enabled / registration_auto_approve 走 settings 表,
-//      关掉后接口直接 403。前端把链接藏起来只是体验, 不算数。
-//   3. **邮箱唯一** —— 先查一次给友好提示, 真正兜底的是 idx_users_email_live 部分唯一索引。
+// 与登录一样是公开接口，但必须由服务端检查开关和一次性邀请码。
+// 邮箱/IP 绑定、核销和建号一起提交；角色、额度、账号状态均由服务端决定。
 
-/** 邮箱校验。**不要求域名带点** —— 本项目存量账号就是 admin@local 这种内网写法 */
-const REGISTER_EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*$/;
-
-/** 注册开关的设置键(后台「设置」页可改, 不用重新部署) */
+/** 注册管理继续使用原来的 settings 键，不迁移或重置存量值。 */
 export const REGISTRATION_SETTING = 'registration_enabled';
 export const AUTO_APPROVE_SETTING = 'registration_auto_approve';
 
@@ -3963,44 +3954,65 @@ function settingOn(raw: string | null, def = true): boolean {
   return String(raw).trim().toLowerCase() !== 'false';
 }
 
-/** 公开的注册配置 —— 注册页据此决定能不能注册、密码下限多少、要不要 Turnstile(前端不硬编码) */
+/** 公开的注册设置：注册开关、新账号状态、密码下限及取码方式。 */
 export async function getRegisterConfig(env: Env): Promise<{
   enabled: boolean;
   auto_approve: boolean;
   min_password_length: number;
-  turnstile_site_key: string;
-  /** Turnstile 配置了才要求验证码(否则前端隐藏验证码区, 保持旧注册流程) */
-  verification_required: boolean;
+  invite_required: boolean;
+  wechat_invite_configured: boolean;
 }> {
-  const turnstileConfigured = isTurnstileConfigured(env);
   return {
     enabled: settingOn(await readSetting(env, REGISTRATION_SETTING)),
     auto_approve: settingOn(await readSetting(env, AUTO_APPROVE_SETTING)),
     min_password_length: MIN_PASSWORD_LENGTH,
-    turnstile_site_key: turnstileConfigured
-      ? String((env as unknown as Record<string, string>)['TURNSTILE_SITE_KEY'] ?? '').trim()
-      : '',
-    verification_required: turnstileConfigured,
+    invite_required: true,
+    wechat_invite_configured: wechatInviteConfigured(env),
   };
 }
+
+async function handleRegistrationSettings(
+  env: Env, method: string, parts: string[], body: Record<string, unknown>, auth: AdminAuthResult, req: Request,
+): Promise<Response> {
+  if (parts.length !== 1) return notFound();
+  if (method === 'GET') return Response.json(await getRegisterConfig(env), { headers: { 'cache-control': 'no-store' } });
+  if (method !== 'PUT') return json({ error: { message: '不支持此操作。' } }, 405);
+  if (typeof body?.enabled !== 'boolean' || typeof body.auto_approve !== 'boolean') {
+    return badRequest('请提供有效的开放注册和新账号状态设置。');
+  }
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+      .bind(REGISTRATION_SETTING, String(body.enabled), now),
+    env.DB.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+      .bind(AUTO_APPROVE_SETTING, String(body.auto_approve), now),
+  ]);
+  await auditLog(env, auth.admin, 'update', 'registration', '',
+    JSON.stringify({ enabled: body.enabled, auto_approve: body.auto_approve }), req);
+  return json({ ok: true });
+}
+
+const registrationClosed = () => json({ error: { message: '管理员已关闭注册，请联系管理员开通账号。', type: 'forbidden' } }, 403);
+const invitationUnavailable = () => json({ error: { message: '注册服务暂不可用，请稍后重试。' } }, 503);
+const invitationRejected = () => json({ error: { message: INVITE_INVALID, type: 'forbidden' } }, 403);
+const registrationDuplicate = () => json({ error: { message: '该邮箱已注册，请直接登录。', type: 'conflict' } }, 409);
 
 export async function handleRegister(
   env: Env,
   body: Record<string, unknown>,
   req: Request,
 ): Promise<Response> {
-  if (!settingOn(await readSetting(env, REGISTRATION_SETTING))) {
-    return json(
-      { error: { message: '管理员已关闭注册, 请联系管理员开通账号。', type: 'forbidden' } },
-      403,
-    );
+  if (!settingOn(await readSetting(env, REGISTRATION_SETTING))) return registrationClosed();
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return badRequest('请求内容无效。');
+  for (const key of ['email', 'username', 'password', 'invite_code']) {
+    if (body[key] != null && typeof body[key] !== 'string') return badRequest('注册字段格式不正确。');
   }
 
   const email = String(body.email ?? '').trim().toLowerCase();
   const username = String(body.username ?? '').trim();
   const password = String(body.password ?? '');
-  const verifyCodeInput = String(body.verify_code ?? '');
-  const turnstileToken = String(body.turnstile_token ?? '');
 
   if (!email) return badRequest('请填写邮箱。');
   if (!REGISTER_EMAIL_RE.test(email)) return badRequest('邮箱格式不正确。');
@@ -4010,54 +4022,60 @@ export async function handleRegister(
     return badRequest(`密码至少 ${MIN_PASSWORD_LENGTH} 位。`);
   }
 
-  // ---- Turnstile 服务端校验(配置了才强制; Token B, action=register) ----
-  // 与"发送验证码"的 Token A 必须不同 —— 一次 Turnstile Token 只能用一次,
-  // 且 action 隔离, 防止用发码的 token 直接注册。
-  const turnstileConfigured = isTurnstileConfigured(env);
-  if (turnstileConfigured) {
-    const v = await verifyTurnstile(env, turnstileToken, 'register', req);
-    if (!v.passed) {
-      return json(
-        { error: { message: '人机验证未通过，请刷新后重试。', type: 'forbidden' } },
-        403,
-      );
-    }
-
-    // 配置了 Turnstile 必然要求验证码(Token B 校验通过只是人机, 邮箱归属还要验证码)
-    if (!verifyCodeInput) {
-      return badRequest('请填写邮箱验证码。');
-    }
-    const vc = await verifyCode(env, email, 'REGISTER', verifyCodeInput);
-    if (!vc.ok) {
-      return json({ error: { message: vc.message, type: 'invalid_request_error' } }, vc.status);
-    }
-  }
-
-  const exists = await env.DB.prepare(
+  const code = normalizeInviteCode(body.invite_code);
+  if (!code) return badRequest('请输入 6 位邀请码（区分大小写）或原有长码。');
+  const ip = registrationClientIp(req);
+  if (!ip) return invitationUnavailable();
+  const inviteKey = registrationInviteKey(env);
+  if (code.length === 6 && !inviteKey) return invitationUnavailable();
+  const existing = () => env.DB.prepare(
     `SELECT id FROM users WHERE deleted_at IS NULL AND email = ?1 COLLATE NOCASE LIMIT 1`,
-  )
-    .bind(email)
-    .first<{ id: number }>();
-  if (exists) {
-    return json({ error: { message: '该邮箱已注册, 请直接登录。', type: 'conflict' } }, 409);
+  ).bind(email).first<{ id: number }>();
+  let claim: InviteClaim | null;
+  try {
+    if (code.length === 6 && inviteKey) {
+      const retryAfter = await shortInviteRetryAfter(env.DB, inviteKey, ip);
+      if (retryAfter > 0) {
+        return Response.json({ error: { message: '邀请码尝试次数过多，请稍后再试。', type: 'rate_limit_error' } }, {
+          status: 429, headers: { 'retry-after': String(retryAfter), 'cache-control': 'no-store' },
+        });
+      }
+    }
+    claim = await findRegistrationInvite(env.DB, code, email, ip, inviteKey);
+    if (claim && await existing()) return registrationDuplicate();
+  } catch {
+    return invitationUnavailable();
   }
+  if (!claim) return invitationRejected();
 
-  const autoApprove = settingOn(await readSetting(env, AUTO_APPROVE_SETTING));
+  // The claim and account creation are one D1 transaction. If the INSERT fails, the
+  // invitation remains unused. The guarded INSERT cannot run for a competing claim.
   const hash = await hashPassword(password);
-
-  // 注意 VALUES 里 role 是**字面量 'user'**, 不是绑定参数 —— 让"不可提权"这件事
-  // 在 SQL 文本上就一眼可见, 将来谁想加个 role 参数也会先看到这行注释。
-  // balance 是服务器固定赠送的注册体验金(REGISTER_BONUS_USD), 客户端夹带的
-  // balance 早已在开头被整体丢弃 —— 想多送只能改这里的常量。
   const bonus = toMicro(REGISTER_BONUS_USD);
-  const res = await env.DB.prepare(
-    `INSERT INTO users (email, password_hash, role, balance, status, username, notes, platform_access)
-     VALUES (?1, ?2, 'user', ?3, ?4, ?5, '', '')`,
-  )
-    .bind(email, hash, bonus, autoApprove ? 'active' : 'disabled', username || email)
-    .run();
+  let created: { id: number; status: string } | undefined;
+  try {
+    const [applied, result] = await env.DB.batch<{ id: number; status: string }>([
+      claimRegistrationInvite(env.DB, claim),
+      env.DB.prepare(`INSERT INTO users (email, password_hash, role, balance, status, username, notes, platform_access)
+        SELECT ?1, ?2, 'user', ?3,
+          CASE WHEN EXISTS (SELECT 1 FROM settings WHERE key = ?4
+            AND lower(trim(value, char(9,10,11,12,13,32))) = 'false') THEN 'disabled' ELSE 'active' END,
+          ?5, '', ''
+        WHERE EXISTS (SELECT 1 FROM registration_invites WHERE claim_id = ?6)
+        RETURNING id, status`).bind(email, hash, bonus, AUTO_APPROVE_SETTING, username || email, claim.claimId),
+    ]);
+    if (applied.meta.changes === 1) created = result.results?.[0];
+    else if (!settingOn(await readSetting(env, REGISTRATION_SETTING))) return registrationClosed();
+    else if (await existing()) return registrationDuplicate();
+  } catch (error) {
+    if (!isInviteUniqueConflict(error)) return invitationUnavailable();
+    try { if (await existing()) return registrationDuplicate(); } catch { return invitationUnavailable(); }
+    return invitationRejected();
+  }
+  if (!created) return invitationRejected();
 
-  const newId = Number(res.meta?.last_row_id ?? 0);
+  const newId = Number(created.id);
+  const autoApprove = created.status === 'active';
   await auditLog(
     env,
     { id: newId, name: 'register:' + email },
@@ -4096,7 +4114,9 @@ async function handleSettings(
       value: string;
     }>();
     const settings: Record<string, string> = {};
-    for (const r of rows.results ?? []) settings[r.key] = r.value;
+    for (const r of rows.results ?? []) {
+      if (r.key !== REGISTRATION_SETTING && r.key !== AUTO_APPROVE_SETTING) settings[r.key] = r.value;
+    }
 
     // 「当前账号」来自 users —— 统一登录之后后台没有第二张账号表了。
     // 只用会话里的 id 查, 不接受任何客户端传入的 id(否则就是一个"看别人资料"的接口)。
@@ -4151,6 +4171,12 @@ async function handleSettings(
     // 修改普通设置
     if (body.settings && typeof body.settings === 'object') {
       const entries = Object.entries(body.settings as Record<string, unknown>);
+      const registrationEntries = entries.filter(([k]) => k === REGISTRATION_SETTING || k === AUTO_APPROVE_SETTING);
+      // Old clients may still save via /settings, but the new menu is the permission boundary.
+      if (registrationEntries.length && !canAccessMenu(auth, 'registration')) return forbidden('registration');
+      if (registrationEntries.some(([, v]) => !['true', 'false'].includes(String(v)))) {
+        return badRequest('注册开关和新账号状态只能设为 true 或 false。');
+      }
       for (const [k, v] of entries) {
         await env.DB.prepare(
           `INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)

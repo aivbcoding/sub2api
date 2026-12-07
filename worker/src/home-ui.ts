@@ -1,13 +1,16 @@
 // Public landing page. Public status reads and account actions stay on the current origin.
 import { HOME_AUTH_CSS, HOME_AUTH_HTML, HOME_AUTH_JS } from './home-auth';
 
-export function renderHomePage(head: boolean): Response {
+export function renderHomePage(head: boolean, loginTarget = ''): Response {
   const nonce = crypto.randomUUID().replace(/-/g, '');
-  return new Response(head ? null : HOME_HTML.replace('__HOME_NONCE__', nonce), {
+  // The Worker supplies a whitelisted console path. Keep the HTML attribute safe
+  // even if a future caller passes an unexpected string.
+  const target = /^\/(?:[a-z0-9_-]+)?$/.test(loginTarget) ? loginTarget : '';
+  return new Response(head ? null : HOME_HTML.replace('__HOME_NONCE__', nonce).replace('__HOME_LOGIN_TARGET__', target), {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
-      'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+      'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
@@ -47,7 +50,7 @@ ${HOME_AUTH_CSS}
   <div class="wrap top">
     <a class="brand" href="/home" aria-label="sub2api 首页"><span class="brand-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/></svg></span>sub2api</a>
     <nav class="nav" aria-label="首页导航"><a href="/home" aria-current="page">首页</a><a href="#protocols">支持协议</a><a href="#quickstart">接入指南</a><a href="#api">API 接口</a></nav>
-    <div class="head-actions"><a class="head-login" href="/login" data-home-auth="login" aria-haspopup="dialog">登录</a><a class="btn btn--small btn--primary" href="/">控制台 <span aria-hidden="true">→</span></a></div>
+    <div class="head-actions"><a class="head-login" href="/home?login=1" data-home-auth="login" aria-haspopup="dialog">登录</a><a class="btn btn--small btn--primary" href="/" data-home-console="/">控制台 <span aria-hidden="true">→</span></a></div>
   </div>
 </header>
 <main>
@@ -57,7 +60,7 @@ ${HOME_AUTH_CSS}
         <div class="eyebrow"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 9-12h-6l1-8Z"/></svg>统一 AI API 网关</div>
         <h1 id="hero-title">一个接口，<span>接入多种 AI 模型</span></h1>
         <p class="intro">一个网关对接 OpenAI、Anthropic 与 Gemini 兼容接口。使用同一把 API Key，按账户权限调用模型，并在控制台查看额度和用量。</p>
-        <div class="hero-actions"><a class="btn btn--primary" href="/">进入控制台 <span aria-hidden="true">→</span></a><a class="btn btn--secondary" href="#quickstart">查看接入指南</a></div>
+        <div class="hero-actions"><a class="btn btn--primary" href="/" data-home-console="/">进入控制台 <span aria-hidden="true">→</span></a><a class="btn btn--secondary" href="#quickstart">查看接入指南</a></div>
         <div class="signup" role="status"><span id="registration-note">正在读取注册设置</span><a id="register-link" href="/register" data-home-auth="register" aria-haspopup="dialog" hidden>申请注册&nbsp; →</a></div>
       </div>
       <div class="terminal" aria-label="API 调用示例">
@@ -93,8 +96,8 @@ ${HOME_AUTH_CSS}
     <section class="panel" id="api" aria-labelledby="api-title"><h2 id="api-title">部署中的 API 接口</h2><p id="api-note" role="status">正在读取当前站点声明的接口…</p><ul id="endpoint-list" class="api-list" aria-label="公开接口路径"></ul></section>
   </div>
 </main>
-<footer class="footer"><div class="wrap foot"><span>sub2api · 统一 AI API 网关</span><div class="foot-links"><a href="/health">健康检查</a><a href="/api/info">公开服务信息</a><a href="/login" data-home-auth="login" aria-haspopup="dialog">登录</a></div></div></footer>
-<noscript><div class="wrap">服务状态和示例需启用 JavaScript；也可直接 <a href="/login">登录</a>、<a href="/register">注册</a> 或查看 <a href="/api/info">服务信息</a>。</div></noscript>
+<footer class="footer"><div class="wrap foot"><span>sub2api · 统一 AI API 网关</span><div class="foot-links"><a href="/health">健康检查</a><a href="/api/info">公开服务信息</a><a href="/home?login=1" data-home-auth="login" aria-haspopup="dialog">登录</a></div></div></footer>
+<noscript><div class="wrap">登录、注册及接入示例需要启用 JavaScript；也可以查看 <a href="/api/info">服务信息</a>。</div></noscript>
 ${HOME_AUTH_HTML}
 <script nonce="__HOME_NONCE__">
 (function () {

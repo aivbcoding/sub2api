@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * 端到端验证: 删除用户 -> 级联清理 key / usage_logs / billing_dedup / checkins / 验证码
+ * 端到端验证: 删除用户 -> 级联清理 key / usage_logs / billing_dedup / checkins
  *
  * 前置: 本地 dev server 在 8790 端口(wrangler dev --port 8790 --local)
  * 用法: node test/user-delete-cascade-e2e.mjs
  *
- * 说明: 直接往本地 D1 插关联数据(user_checkins/email_verify_codes 等管理 API
- *       没有写接口), 再调 DELETE /users/:id 触发级联, 最后从 D1 核对。
+ * 说明: 直接往本地 D1 插关联数据，再调用 DELETE /users/:id 并核对。
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -86,17 +85,15 @@ await d1(`INSERT INTO usage_logs (request_id, user_id, api_key_id, model, input_
 await d1(`INSERT INTO usage_logs (request_id, user_id, api_key_id, model, total_cost, actual_cost, created_at) VALUES ('${fakeReq}-2', ${uid}, ${kid[1]}, 'gpt-4o', 50, 50, datetime('now'));`);
 await d1(`INSERT INTO usage_billing_dedup (request_id, api_key_id, request_fingerprint, created_at) VALUES ('${fakeReq}', ${kid[0]}, 'fp1', datetime('now'));`);
 await d1(`INSERT INTO user_checkins (user_id, day, amount, created_at) VALUES (${uid}, '2026-09-23', 100, datetime('now'));`);
-await d1(`INSERT INTO email_verify_codes (request_id, email, email_normalized, purpose, code_hash, status, expires_at) VALUES ('vc-${Date.now()}', '${email}', '${email.toLowerCase()}', 'REGISTER', 'abc', 'ACTIVE', datetime('now', '+1 day'));`);
 
 // 5. 前置条件: 关联数据在
 const cntBefore = (await d1(`SELECT
   (SELECT COUNT(*) FROM api_keys WHERE user_id=${uid}) AS keys,
   (SELECT COUNT(*) FROM usage_logs WHERE user_id=${uid}) AS logs,
   (SELECT COUNT(*) FROM usage_billing_dedup WHERE api_key_id IN (${kid.join(',')})) AS dedup,
-  (SELECT COUNT(*) FROM user_checkins WHERE user_id=${uid}) AS checkins,
-  (SELECT COUNT(*) FROM email_verify_codes WHERE email_normalized='${email.toLowerCase()}') AS vcodes;`))[0];
+  (SELECT COUNT(*) FROM user_checkins WHERE user_id=${uid}) AS checkins;`))[0];
 const c1 = cntBefore || {};
-check('删除前有关联数据', Number(c1.keys) === 2 && Number(c1.logs) === 2 && Number(c1.dedup) === 1 && Number(c1.checkins) === 1 && Number(c1.vcodes) === 1,
+check('删除前有关联数据', Number(c1.keys) === 2 && Number(c1.logs) === 2 && Number(c1.dedup) === 1 && Number(c1.checkins) === 1,
   JSON.stringify(c1));
 
 // 6. 删除用户
@@ -110,7 +107,6 @@ const cnt2 = (await d1(`SELECT
   (SELECT COUNT(*) FROM usage_logs WHERE user_id=${uid}) AS logs,
   (SELECT COUNT(*) FROM usage_billing_dedup WHERE api_key_id IN (${kid.join(',')})) AS dedup,
   (SELECT COUNT(*) FROM user_checkins WHERE user_id=${uid}) AS checkins,
-  (SELECT COUNT(*) FROM email_verify_codes WHERE email_normalized='${email.toLowerCase()}') AS vcodes,
   (SELECT COUNT(*) FROM users WHERE id=${uid}) AS users;`))[0];
 const c2 = cnt2 || {};
 check('用户本体已删', Number(c2.users) === 0, JSON.stringify(c2));
@@ -118,7 +114,6 @@ check('Key 已级联删', Number(c2.keys) === 0, 'keys=' + c2.keys);
 check('使用日志已级联删', Number(c2.logs) === 0, 'logs=' + c2.logs);
 check('计费幂等已级联删', Number(c2.dedup) === 0, 'dedup=' + c2.dedup);
 check('签到已级联删', Number(c2.checkins) === 0, 'checkins=' + c2.checkins);
-check('验证码已级联删', Number(c2.vcodes) === 0, 'vcodes=' + c2.vcodes);
 
 // 8. 批量删除 DELETE /users { ids } —— 2026-11-25 新增「用户管理多选/全选」后台功能
 const meRes = await fetch(`${BASE}/api/admin/me`, { headers: H });

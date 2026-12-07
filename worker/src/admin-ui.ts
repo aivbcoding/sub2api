@@ -82,16 +82,8 @@ const ADMIN_HTML = `<!DOCTYPE html>
   }
   a { color: var(--accent); }
 
-  /* 登录页 / 注册页 —— 两个独立视图, 同一套卡片皮肤。
-     #login-view 默认显示, #register-view 默认隐藏, 由 showLogin()/showRegister() 切换。
-     刻意做成两个视图而不是一个卡片里换 tab: 地址栏 /login 与 /register 各自可收藏、可分享。 */
-  /* 三个互斥视图: 启动引导 / 登录 / 注册。
-     🚨 #boot-view 默认**显示**、#login-view 默认**隐藏** —— 这两行顺序是本次改动的核心:
-        反过来(登录页默认 flex)时, 刷新页面会先闪一下登录页, 等 /api/admin/me 回来才切走,
-        看起来就像"掉登录了"。启动引导顶在前面, 才有机会先显示"正在加载…请稍候"。 */
-  /* ===== 登录 / 注册 / 引导: 深色渐变背景 + 玻璃拟态卡片 =====
-     背景只作用在三个鉴权视图上(绝不改 --bg 全局变量, 否则会破坏主界面白底)。
-     主界面 #app-view 自有 --content 白底、height:100vh, 把它整个盖住, 所以改这里不影响业务页。 */
+  /* 启动引导 / 注册页 / 兼容保留的独立登录页, 共用同一套卡片皮肤。
+     登录已统一由公开首页弹窗处理; #login-view 仅作死代码保留, 不再进入正常流程。 */
   #boot-view, #login-view, #register-view {
     align-items: center; justify-content: center;
     min-height: 100vh; padding: 24px;
@@ -105,9 +97,8 @@ const ADMIN_HTML = `<!DOCTYPE html>
       linear-gradient(135deg, #0F172A 0%, #172554 52%, #1E3A8A 100%);
     background-attachment: fixed;
   }
-  /* 🚨 #boot-view 默认**显示**、#login-view 默认**隐藏** —— 这两条顺序不能动:
-     反过来(登录页默认 flex)时, 刷新页面会先闪一下登录页, 等 /api/admin/me 回来才切走,
-     看起来就像"掉登录了"。启动引导顶在前面, 才有机会先显示"正在加载…请稍候"。 */
+  /* 🚨 #boot-view 默认显示、#login-view 默认隐藏 —— 顺序不能动:
+     反过来(登录页默认 flex)时, 刷新会先闪一下登录页, 像"掉登录了"。 */
   #boot-view { display: flex; opacity: 0; animation: bootFade .2s ease .12s forwards; }
   #login-view { display: none; }
   #register-view { display: none; }
@@ -201,7 +192,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
   }
   .inp .eye:hover { color: #475569; }
 
-  /* 验证码行: 右侧"获取验证码"按钮(48px 高, 与输入框同高) */
+  /* 邀请码的取码按钮，与输入框同一行。 */
   .inp.has-btn input { padding-right: 104px; }
   .inp .inp-btn {
     position: absolute; right: 6px; height: 36px; padding: 0 12px;
@@ -211,8 +202,6 @@ const ADMIN_HTML = `<!DOCTYPE html>
   }
   .inp .inp-btn:hover { background: #DBEAFE; }
   .inp .inp-btn:disabled { opacity: .55; cursor: not-allowed; }
-  /* Turnstile 容器: 居中 + 与输入框同宽, 卡片内连锁高度小一点 */
-  .turnstile-box { min-height: 65px; display: flex; align-items: center; justify-content: center; }
 
   /* 登录/注册按钮(仅鉴权卡片内): 48px 高、主色、hover 微上浮 */
   .login-card .btn.primary {
@@ -236,6 +225,19 @@ const ADMIN_HTML = `<!DOCTYPE html>
   }
   .auth-switch a { cursor: pointer; font-weight: 600; margin-left: 4px; color: var(--primary); text-decoration: none; }
   .auth-switch a:hover { text-decoration: underline; }
+  .reg-invite-guide { width: min(370px, calc(100% - 28px)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); margin: auto; padding: 22px; border: 1px solid var(--border); border-radius: 16px; text-align: center; background: #fff; color: var(--text); overflow: auto; overscroll-behavior: contain; }
+  .reg-invite-guide:not([open]) { display: none; }
+  .reg-invite-guide::backdrop { background: #0f172a80; }
+  .reg-invite-guide img { display: block; width: min(210px,100%); height: auto; margin: 14px auto; border: 1px solid var(--border); border-radius: 10px; }
+  .reg-invite-guide p { margin: 8px 0; color: var(--muted); line-height: 1.6; }
+  .reg-invite-guide button { margin-top: 10px; }
+  .reg-settings-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 12px 20px; }
+  .reg-list-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .reg-list-filter input { width: min(240px,100%); }
+  .reg-list-filter select { width: auto; }
+  .reg-invite-code { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .reg-invite-code code { user-select: all; }
+  .reg-invite-note { white-space: normal; min-width: 100px; max-width: 220px; overflow-wrap: anywhere; }
 
   /* 表单上方提示横幅(注册成功 / 登录失败) */
   .banner { border-radius: 8px; padding: 10px 13px; font-size: 13px; line-height: 1.6; margin-bottom: 18px; }
@@ -370,6 +372,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .nav-item[data-page="audit"]::before     { content: '\uD83E\uDDFE'; }
   .nav-item[data-page="announce"]::before  { content: '\uD83D\uDCE2'; }
   .nav-item[data-page="roles"]::before     { content: '\uD83D\uDEE1\uFE0F'; }
+  .nav-item[data-page="registration"]::before { content: '\u2295'; }
   .nav-item[data-page="settings"]::before  { content: '\u2699\uFE0F'; }
 
   /* ---- 侧栏分组标题(「我的」/「管理」)----
@@ -1106,9 +1109,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
 <div id="progress"><i></i></div>
 
 <!-- ============ 启动引导(会话验证) ============ -->
-<!-- 刷新页面时先显示它, 而不是直接闪一下登录页: 会话还有效就直接回到刚才那一页,
-     失效才落到登录页。文案强调"在验证", 让用户明白不是掉线了。
-     默认可见(见 CSS), 三个 show* 函数接管视图时会把它藏掉。 -->
+<!-- 刷新页面先验证会话；有效时停在原控制台页，失效时打开首页登录弹窗。 -->
 <div id="boot-view">
   <div class="login-card boot-card">
     <div class="spinner"></div>
@@ -1163,7 +1164,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
       <div class="brand-tag">Workers 版 AI 网关控制台</div>
     </div>
     <h2 class="welcome">创建账号</h2>
-    <p class="sub">注册后即可登录，自助创建属于你的 API Key</p>
+    <p class="sub" id="reg-sub">填写邮箱、密码和邀请码，申请注册。</p>
     <div id="reg-banner" class="banner err" style="display:none"></div>
     <div class="field">
       <label for="reg-email">邮箱</label>
@@ -1181,20 +1182,9 @@ const ADMIN_HTML = `<!DOCTYPE html>
       <label for="reg-pass2">确认密码</label>
       <div class="inp has-ico has-eye"><span class="ico">🔒</span><input id="reg-pass2" type="password" autocomplete="new-password" placeholder="再输一次"><button type="button" class="eye" id="reg-eye2" data-eye="reg-pass2">👁</button></div>
     </div>
-    <!-- Turnstile(Token B, 注册专用)。仅当后端配置了 key 才显示; 未配置时整块隐藏,
-         注册仍按旧流程(不加验证码)走。 -->
-    <div class="field" id="reg-ts-wrap" style="display:none">
-      <div class="turnstile-box" id="reg-ts-reg"></div>
-    </div>
-    <!-- 验证码行: 与 Turnstile 联动。未配置时隐藏。 -->
-    <div class="field" id="reg-code-wrap" style="display:none">
-      <label for="reg-code">邮箱验证码</label>
-      <div class="inp has-ico has-btn"><span class="ico">✉️</span><input id="reg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码"><button type="button" class="inp-btn" id="reg-send-code">获取验证码</button></div>
-    </div>
-    <!-- 第二个 Turnstile(Token B, 注册时用)。显式渲染, 与上面的 Token A 分离,
-         防止用发码的 token 直接注册。 -->
-    <div class="field" id="reg-ts2-wrap" style="display:none">
-      <div class="turnstile-box" id="reg-ts-reg2"></div>
+    <div class="field">
+      <label for="reg-invite">邀请码</label>
+      <div class="inp has-btn"><input id="reg-invite" name="invite_code" maxlength="36" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="请输入邀请码（区分大小写）" required><button type="button" class="inp-btn" id="reg-invite-open" aria-haspopup="dialog">获取邀请码</button></div>
     </div>
     <button class="btn primary" id="reg-btn">注 册</button>
     <div class="auth-switch">已有账号?<a id="go-login">去登录</a></div>
@@ -1203,6 +1193,15 @@ const ADMIN_HTML = `<!DOCTYPE html>
 </div>
 
 <!-- ============ 主界面 ============ -->
+<dialog class="reg-invite-guide" id="reg-invite-guide" aria-labelledby="reg-invite-title">
+  <h2 id="reg-invite-title">微信公众号领邀请码</h2>
+  <p>微信扫一扫，或长按识别，关注<strong>「码小哥视界」</strong>。</p>
+  <img id="reg-invite-qr" width="258" height="258" alt="码小哥视界微信公众号关注二维码" decoding="async">
+  <p>在公众号私信发送 <strong>邀请码</strong>，收到后回到注册页填写。</p>
+  <p>每个邀请码仅能使用一次；注册成功后绑定当前 IP 与填写的邮箱。六位邀请码区分大小写。</p>
+  <p id="reg-invite-status" role="status" hidden>自动发码暂未接通，也可联系管理员领取。</p>
+  <button class="btn primary" id="reg-invite-done" type="button">返回填写邀请码</button>
+</dialog>
 <div id="app-view">
   <header class="topbar">
     <div class="brand">
@@ -1242,6 +1241,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
       <button class="nav-item" data-page="audit">操作审计</button>
       <button class="nav-item" data-page="announce">公告管理</button>
       <button class="nav-item" data-page="roles">角色权限</button>
+      <button class="nav-item" data-page="registration">注册管理</button>
       <button class="nav-item" data-page="settings">设置</button>
     </aside>
     <main class="main" id="main"></main>
@@ -1555,18 +1555,13 @@ function showLogin() {
   // 未登录 = 什么都看不到; null 表示"还没拿到菜单", 此时不隐藏任何菜单(先去登录)
   ALLOWED_MENUS = null;
   setTopbarUser('');
-  // 地址栏也切到 /login —— 未登录时停在 /profile 这种地址上,
-  // 刷新一次就会被服务端再重定向一次, 地址栏闪来闪去很困惑。
-  if (location.pathname !== '/login') {
-    try { history.replaceState({}, '', '/login'); } catch (e) { /* ignore */ }
-  }
-  // 恢复全部菜单显示, 免得下一个登录的人看到上一个角色的残留(过一会儿 applyMenus 会再收一次)
-  document.querySelectorAll('.nav-item').forEach((el) => { el.style.display = ''; });
-  document.querySelectorAll('.nav-group').forEach((el) => { el.style.display = ''; });
-  resetProgress();
-  $('#register-view').style.display = 'none';
-  $('#app-view').style.display = 'none';
-  $('#login-view').style.display = 'flex';
+  // 会话过期/未登录统一回公开首页的登录弹窗: 不再渲染控制台内的独立登录页。
+  // 带上当前控制台页作为 next, 登录成功后由首页弹窗跳回原处。
+  // 用 replace 而非 assign: 过期页面留在历史里, 后退会再次触发登录。
+  const from = location.pathname;
+  const known = /^\\/(?:[a-z0-9_-]+)?$/.test(from) && from !== '/' && from !== '/login' && from !== '/register';
+  const next = known ? '&next=' + encodeURIComponent(from) : '';
+  window.location.replace('/home?login=1' + next);
 }
 
 /** 切到注册视图。pushState 让 /register 成为可收藏/可分享的地址 */
@@ -1580,8 +1575,6 @@ function showRegister(push) {
   $('#login-view').style.display = 'none';
   $('#app-view').style.display = 'none';
   $('#register-view').style.display = 'flex';
-  // 进了注册视图才真正渲染 Turnstile(依赖后端配置, 可能异步到达)
-  if (regTsNeeded && regTsSiteKey) syncRegVerifyUI();
   const el = $('#reg-email');
   if (el) el.focus();
 }
@@ -1700,7 +1693,7 @@ $('#login-eye').addEventListener('click', () => {
 
 // ---- 登录 / 注册 互跳 ----
 // 注册入口**可用性由服务端决定**: 管理员关掉注册后, 这里把链接藏掉(后端还会再拦一道 403)。
-const registrationState = { enabled: true, auto_approve: true, loaded: false };
+const registrationState = { enabled: true, auto_approve: true, wechat_invite_configured: false };
 async function loadRegisterConfig() {
   try {
     const res = await fetch('/api/admin/register', { credentials: 'same-origin' });
@@ -1708,144 +1701,32 @@ async function loadRegisterConfig() {
     const d = await res.json();
     registrationState.enabled = d.enabled !== false;
     registrationState.auto_approve = d.auto_approve !== false;
-    registrationState.loaded = true;
-    // Turnstile / 验证码: 后端配置了 key 才需要; 否则整块隐藏、按旧流程注册
-    regTsNeeded = d.verification_required === true;
-    regTsSiteKey = d.turnstile_site_key || '';
-    if (regTsNeeded && regTsSiteKey) {
-      ensureTurnstileScript(() => syncRegVerifyUI());
-      // 配置已拿到, 但用户可能还没进注册视图 —— 等 showRegister 时再渲染
-      window.__regTsConfigReady = true;
-    } else {
-      syncRegVerifyUI();
-    }
+    registrationState.wechat_invite_configured = d.wechat_invite_configured === true;
+    $('#reg-btn').disabled = !registrationState.enabled;
+    $('#reg-sub').textContent = !registrationState.enabled ? '自助注册暂未开放，请联系管理员。' :
+      registrationState.auto_approve ? '填写邮箱、密码和邀请码，申请注册。' : '填写邮箱、密码和邀请码；提交后需要管理员审核。';
   } catch (e) { /* 拿不到就按"可用"显示, 真提交时后端还会再判 */ }
   const sw = $('#login-switch');
   if (sw) sw.style.display = registrationState.enabled ? '' : 'none';
 }
 $('#go-register').addEventListener('click', () => { loginBanner(''); showRegister(); });
 $('#go-login').addEventListener('click', () => { showLogin(); });
-// ---- 注册页: Turnstile + 验证码 ----
-// 状态:
-//   regTsNeeded = 后端配置了 Turnstile(需要验证码)
-//   regTsWidA / regTsWidB = 两个显式 widget(发码用 A, 注册用 B; Token 单次使用)
-let regTsNeeded = false;
-let regTsSiteKey = '';
-let regTsWidA = 0;
-let regTsWidB = 0;
-let regSendCountdown = 0;
-let regSendTimer = null;
-
-/** 加载 Turnstile 脚本(一次性)。显式渲染前必须先有 window.turnstile */
-function ensureTurnstileScript(cb) {
-  if (window.turnstile) { cb(); return; }
-  const s = document.createElement('script');
-  s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=wbTurnstileLoaded&render=explicit';
-  s.async = true;
-  window.wbTurnstileLoaded = cb;
-  document.head.appendChild(s);
-}
-
-/** 显示/隐藏注册页的验证码区(依赖后端配置) */
-function syncRegVerifyUI() {
-  const need = regTsNeeded && !!regTsSiteKey;
-  $('#reg-ts-wrap').style.display = need ? '' : 'none';
-  $('#reg-code-wrap').style.display = need ? '' : 'none';
-  $('#reg-ts2-wrap').style.display = need ? '' : 'none';
-  if (!need) {
-    if (regTsWidA !== 0) { try { window.turnstile && window.turnstile.remove(regTsWidA); } catch (e) {} regTsWidA = 0; }
-    if (regTsWidB !== 0) { try { window.turnstile && window.turnstile.remove(regTsWidB); } catch (e) {} regTsWidB = 0; }
-    return;
-  }
-  requestAnimationFrame(() => {
-    if (!window.turnstile) return;
-    // Token A: 发送验证码
-    if (!regTsWidA && $('#reg-ts-reg')) {
-      regTsWidA = window.turnstile.render($('#reg-ts-reg'), {
-        sitekey: regTsSiteKey,
-        action: 'send_verify_code',
-        callback: () => { /* token 由 doSendCode 读取 */ },
-        'expired-callback': () => { try { window.turnstile.reset(regTsWidA); } catch (e) {} },
-      });
-    }
-    // Token B: 注册
-    if (!regTsWidB && $('#reg-ts-reg2')) {
-      regTsWidB = window.turnstile.render($('#reg-ts-reg2'), {
-        sitekey: regTsSiteKey,
-        action: 'register',
-        callback: () => { /* doRegister 读取 */ },
-        'expired-callback': () => { try { window.turnstile.reset(regTsWidB); } catch (e) {} },
-      });
-    }
-  });
-}
-
-/** 60s 倒计时按钮 */
-function startRegSendCount() {
-  if (regSendTimer) clearInterval(regSendTimer);
-  const btn = $('#reg-send-code');
-  if (!btn) return;
-  btn.disabled = true;
-  btn.textContent = '60s';
-  regSendCountdown = 60;
-  regSendTimer = setInterval(() => {
-    regSendCountdown -= 1;
-    if (regSendCountdown <= 0) {
-      clearInterval(regSendTimer); regSendTimer = null;
-      btn.disabled = false; btn.textContent = '重新获取';
-    } else {
-      btn.textContent = regSendCountdown + 's';
-    }
-  }, 1000);
-}
-
-/** 获取验证码 */
-async function doSendCode() {
-  const email = $('#reg-email').value.trim();
-  if (!email) { regBanner('请先填写邮箱'); return; }
-  const btn = $('#reg-send-code');
-  if (btn.disabled) return; // 倒计时中禁止重复点
-
-  // 取 Token A
-  let token = '';
-  if (typeof window.turnstile !== 'undefined' && regTsWidA) {
-    token = window.turnstile.getResponse(regTsWidA) || '';
-  }
-  // Token A 必须存在 —— 没有就弹提示让用户先过验证
-  if (regTsNeeded && !token) {
-    regBanner('请先完成安全验证');
-    return;
-  }
-
-  setBtnLoading(btn, true, '发送中…');
-  regBanner('');
-  try {
-    const res = await fetch('/api/auth/send-verify-code', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, purpose: 'REGISTER', turnstile_token: token || undefined }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data.error && data.error.message) || '发送失败');
-    // 成功: 起倒计时 + 重置 Token A(单次使用)
-    startRegSendCount();
-    if (regTsWidA) { try { window.turnstile.reset(regTsWidA); } catch (e) {} }
-    regBanner(data.debug_code ? ('测试环境验证码: ' + data.debug_code) : '验证码已发送，请查收邮箱', 'ok');
-  } catch (e) {
-    regBanner(e.message);
-  } finally {
-    setBtnLoading(btn, false, '获取验证码');
-  }
-}
-
-// 监听: 获取验证码 / 回车提交
-$('#reg-send-code').addEventListener('click', doSendCode);
-// 🚨 注册主按钮必须绑 click —— 漏绑时点击完全无反应(不报错、不发请求),
-//    只有确认密码框回车才能注册, 极难察觉(2026-09-23 线上踩过)。
+const regInviteGuide = $('#reg-invite-guide');
+$('#reg-invite-open').addEventListener('click', () => {
+  if (regInviteGuide.open) return;
+  $('#reg-invite-status').hidden = registrationState.wechat_invite_configured;
+  $('#reg-invite-qr').src = '/api/auth/wechat-invite-qr';
+  if (typeof regInviteGuide.showModal === 'function') regInviteGuide.showModal();
+  else window.location.assign('/api/auth/wechat-invite-qr');
+});
+$('#reg-invite-done').addEventListener('click', () => regInviteGuide.close());
+regInviteGuide.addEventListener('close', () => {
+  if (location.pathname === '/register') $('#reg-invite').focus();
+});
+// ---- 注册表单交互 ----
 $('#reg-btn').addEventListener('click', doRegister);
-// 验证码回车也提交
-$('#reg-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') doRegister(); });
-$('#reg-pass2').addEventListener('keydown', (e) => { if (e.key === 'Enter') doRegister(); });
+$('#reg-invite').addEventListener('keydown', (e) => { if (e.key === 'Enter') doRegister(); });
+$('#reg-pass2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#reg-invite').focus(); });
 
 // 注册页: 两个密码框的明文 / 密文切换(右侧眼睛图标)
 function bindRegEye(eyeId) {
@@ -1868,30 +1749,23 @@ $('#reg-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#r
 
 async function doRegister() {
   const btn = $('#reg-btn');
+  if (btn.disabled) return;
   const email = $('#reg-email').value.trim();
   const username = $('#reg-user').value.trim();
   const p1 = $('#reg-pass').value;
   const p2 = $('#reg-pass2').value;
+  const invite = $('#reg-invite').value.trim();
   regBanner('');
 
+  if (registrationState.enabled === false) { regBanner('自助注册暂未开放，请联系管理员。'); return; }
   if (!email) { regBanner('请填写邮箱'); return; }
   if (p1.length < MIN_PASSWORD_LEN) { regBanner('密码至少 ' + MIN_PASSWORD_LEN + ' 位'); return; }
   if (p1 !== p2) { regBanner('两次输入的密码不一致'); return; }
-
-  // 需要验证码的场景: 收集 Token B + 验证码
-  let body = { email, username, password: p1 };
-  if (regTsNeeded) {
-    const code = $('#reg-code').value.trim();
-    if (!code || !/^\\d{6}$/.test(code)) { regBanner('请填写 6 位验证码'); return; }
-    // Token B(注册专用)必须存在 —— 没有就先过人机
-    let tok = '';
-    if (typeof window.turnstile !== 'undefined' && regTsWidB) {
-      tok = window.turnstile.getResponse(regTsWidB) || '';
-    }
-    if (!tok) { regBanner('请先完成安全验证'); return; }
-    body = { email, username, password: p1, verify_code: code, turnstile_token: tok };
+  if (!/^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(invite) && !/^S2A-[0-9A-F]{32}$/i.test(invite)) {
+    regBanner('请输入 6 位邀请码（区分大小写）或原有长码。'); $('#reg-invite').focus(); return;
   }
 
+  const body = { email, username, password: p1, invite_code: invite };
   setBtnLoading(btn, true, '注册中…');
   startProgress();
   try {
@@ -1913,6 +1787,10 @@ async function doRegister() {
         : '注册成功' + bonusTxt + '! 请用刚设置的密码登录。',
       'ok',
     );
+    // This invitation was submitted successfully; retain only the login identifier.
+    $('#reg-invite').value = '';
+    $('#reg-pass').value = '';
+    $('#reg-pass2').value = '';
     showLogin();
     $('#login-user').value = name;
     $('#login-pass').value = '';
@@ -1998,7 +1876,7 @@ const PAGE_TITLES = {
   groups: '分组', users: '用户',
   models: '模型管理', logs: '使用日志', usage: '请求日志', audit: '操作审计',
   announce: '公告管理',
-  roles: '角色权限', profile: '个人资料', settings: '设置',
+  roles: '角色权限', profile: '个人资料', registration: '注册管理', settings: '设置',
 };
 
 // ---- 导航令牌: 防「快速连点菜单」串页 ----
@@ -3499,7 +3377,7 @@ PAGES.users = async () => {
   bindBatchDelete({
     rowSel: '.usr-row', allSel: '#u-all', btnSel: '#btn-del-users',
     endpoint: '/users',
-    extraHint: '删除用户会连同他的 API Key、使用日志、签到记录、邮箱验证码一起物理删除, ' +
+    extraHint: '删除用户会连同他的 API Key、使用日志、签到记录一起物理删除, ' +
       '不可恢复; 当前登录的账号会被自动跳过。删除动作会记入操作审计。',
     successText: (r) => {
       const n = Number((r && r.deleted) || 0);
@@ -3650,7 +3528,7 @@ function delUser(id) {
       '<ul style="margin:8px 0 0 18px;line-height:1.9;font-size:13px">' +
         '<li>该用户的全部 <strong>API Key</strong></li>' +
         '<li>该用户的全部 <strong>使用日志</strong>(计费记录)</li>' +
-        '<li>签到记录、邮箱验证码记录</li>' +
+        '<li>签到记录</li>' +
       '</ul>' +
       '<p class="hint" style="margin-top:8px">删除后该用户无法再登录, 已签发的 Key 立即失效。<br>审计日志会保留这次删除的记录。</p>',
     '<button class="btn" id="m-cancel">取消</button><button class="btn danger" id="m-del">确认删除</button>');
@@ -5718,11 +5596,15 @@ function usageColsModal() {
  * @param o.rowSel  行复选框选择器, 如 '.u-row'
  * @param o.allSel  表头全选选择器
  * @param o.btnSel  删除按钮选择器
- * @param o.endpoint '/usage' | '/audit'
+ * @param o.endpoint DELETE 接口，接收 { ids }
  * @param o.reload   删除成功后的刷新函数
+ * @param o.scope    可选：行复选框的容器
+ * @param o.isStale  可选：导航离开时不再操作页面
+ * @param o.describeSelection 可选：确认前显示哪些编号会受影响
  */
 function bindBatchDelete(o) {
-  const all = () => Array.prototype.slice.call(document.querySelectorAll(o.rowSel));
+  const root = o.scope || document;
+  const all = () => Array.prototype.slice.call(root.querySelectorAll(o.rowSel));
   const picked = () => all().filter((el) => el.checked).map((el) => Number(el.dataset.id));
 
   const sync = () => {
@@ -5754,27 +5636,32 @@ function bindBatchDelete(o) {
     btn.addEventListener('click', () => {
       const ids = picked();
       if (!ids.length) return;
+      const selection = o.describeSelection?.(ids);
       // 🚨 用户明确要求: 点删除之后必须弹窗确认, 不能直接删
       openModal('确认删除',
         '<p>确定删除选中的 <b>' + ids.length + '</b> 条记录吗?</p>' +
+        (selection ? '<p>' + esc(selection) + '</p>' : '') +
         '<p class="hint muted" style="margin:8px 0 0">' +
           esc(o.extraHint || '删除后不可恢复, 且删除动作本身会记入操作审计。') +
         '</p>',
         '<button class="btn" id="m-cancel">取消</button><button class="btn danger" id="m-del">确认删除</button>');
       $('#m-cancel').addEventListener('click', closeModal);
-      $('#m-del').addEventListener('click', async () => {
-        const b = $('#m-del');
+      const b = $('#m-del');
+      b.addEventListener('click', async () => {
+        if (b.disabled || o.isStale?.()) return;
         b.disabled = true; b.textContent = '删除中…';
         try {
           const r = await api(o.endpoint, { method: 'DELETE', body: JSON.stringify({ ids }) });
-          closeModal();
+          if (o.isStale?.()) return;
+          if (b.isConnected) closeModal();
           toast(o.successText
             ? o.successText(r, ids)
             : ('已删除 ' + (r && r.deleted != null ? r.deleted : ids.length) + ' 条记录'));
           o.reload();
         } catch (e) {
+          if (o.isStale?.()) return;
           toast(e.message, 'err');
-          b.disabled = false; b.textContent = '确认删除';
+          if (b.isConnected) { b.disabled = false; b.textContent = '确认删除'; }
         }
       });
     });
@@ -6686,6 +6573,183 @@ PAGES.announce = async () => {
   annRender();
 };
 
+// ======================= 注册管理 =======================
+function registrationInviteEditor(row, tok, refresh) {
+  const edit = !!row;
+  const value = (key) => esc(row && row[key] || '');
+  openModal(edit ? '编辑邀请码 #' + (row.display_number ?? row.id) : '新增邀请码',
+    (edit ? '' : '<p class="hint">系统自动生成 6 位邀请码，含大小写字母和数字。编号会优先使用最小的空缺号。</p>') +
+    '<p class="hint">邮箱和 IP 必须同时填写；都留空时，首次成功注册会自动绑定。已使用的绑定不能修改。</p>' +
+    '<div class="form-row"><label for="invite-edit-email">绑定邮箱</label><input id="invite-edit-email" type="email" maxlength="190" value="' + value('email') + '" placeholder="留空则随首次注册绑定"></div>' +
+    '<div class="form-row"><label for="invite-edit-ip">绑定 IP</label><input id="invite-edit-ip" maxlength="45" value="' + value('ip_address') + '" placeholder="IPv4 或 IPv6"></div>' +
+    '<div class="form-row"><label for="invite-edit-note">备注</label><input id="invite-edit-note" maxlength="160" value="' + value('note') + '" placeholder="选填，请勿填写密钥"></div>',
+    '<button type="button" class="btn" id="invite-edit-cancel">取消</button><button type="button" class="btn primary" id="invite-edit-save">' + (edit ? '保存' : '生成邀请码') + '</button>');
+  $('#invite-edit-cancel').addEventListener('click', closeModal);
+  const save = $('#invite-edit-save');
+  save.addEventListener('click', async () => {
+    const body = {
+      email: $('#invite-edit-email').value.trim(), ip_address: $('#invite-edit-ip').value.trim(), note: $('#invite-edit-note').value.trim(),
+    };
+    if (!!body.email !== !!body.ip_address) { toast('邮箱和 IP 必须同时填写或同时留空。', 'err'); return; }
+    save.disabled = true;
+    try {
+      const result = await api('/registration-invites' + (edit ? '/' + row.id : ''), {
+        method: edit ? 'PUT' : 'POST', body: JSON.stringify(body),
+      });
+      if (gone(tok)) return;
+      if (save.isConnected) {
+        if (edit) { closeModal(); toast('已保存'); }
+        else {
+          openModal('邀请码已生成 #' + (result.display_number ?? result.id),
+            '<p class="hint">邀请码区分大小写。请私下发送，也可稍后从列表复制。</p><div class="form-row"><input id="invite-created-code" class="mono" aria-label="完整邀请码" readonly value="' + esc(result.code) + '"></div>',
+            '<button type="button" class="btn" id="invite-created-done">完成</button><button type="button" class="btn primary" id="invite-created-copy">复制邀请码</button>');
+          $('#invite-created-done').addEventListener('click', closeModal);
+          $('#invite-created-copy').addEventListener('click', () => { void copyText(result.code, '邀请码已复制'); });
+        }
+      }
+      await refresh(!edit);
+    } catch (e) { if (!gone(tok)) toast(e.message, 'err'); }
+    finally { if (save.isConnected) save.disabled = false; }
+  });
+}
+
+function registrationInviteDismiss(row, tok, refresh, removeRecord) {
+  const action = removeRecord ? '删除' : '撤销';
+  openModal(action + '邀请码 #' + (row.display_number ?? row.id),
+    removeRecord
+      ? '<p>删除后，记录将从列表移除，旧码不可再用。该编号可分配给新邀请码。</p><p>未使用的邮箱/IP 预绑定会释放；已注册账号及其绑定不受影响。</p>'
+      : '<p>撤销后该邀请码无法再用于注册。未使用的邮箱/IP 预绑定将释放，记录仍可查询。</p>',
+    '<button type="button" class="btn" id="invite-dismiss-cancel">取消</button><button type="button" class="btn danger" id="invite-dismiss-yes">确认' + action + '</button>');
+  $('#invite-dismiss-cancel').addEventListener('click', closeModal);
+  const confirm = $('#invite-dismiss-yes');
+  confirm.addEventListener('click', async () => {
+    if (confirm.disabled) return;
+    confirm.disabled = true;
+    try {
+      await api('/registration-invites/' + row.id + (removeRecord ? '/record' : ''), { method: 'DELETE' });
+      if (gone(tok)) return;
+      if (confirm.isConnected) closeModal();
+      toast('邀请码已' + action);
+      await refresh();
+    } catch (e) { if (!gone(tok)) toast(e.message, 'err'); }
+    finally { if (confirm.isConnected) confirm.disabled = false; }
+  });
+}
+
+PAGES.registration = async () => {
+  const tok = navTok();
+  $('#main').innerHTML = loadingHTML();
+  const config = await api('/registration');
+  if (gone(tok)) return;
+  const selected = (on) => on ? ' selected' : '';
+  $('#main').innerHTML =
+    '<div class="page-head"><h2>注册管理</h2></div>' +
+    '<div class="panel"><div class="panel-title">注册设置</div><div class="panel-body">' +
+      '<div class="reg-settings-grid">' +
+        '<div class="form-row"><label for="reg-enabled">开放注册</label><select id="reg-enabled"><option value="true"' + selected(config.enabled) + '>开放</option><option value="false"' + selected(!config.enabled) + '>关闭</option></select></div>' +
+        '<div class="form-row"><label for="reg-approve">新账号状态</label><select id="reg-approve"><option value="true"' + selected(config.auto_approve) + '>注册后即可登录</option><option value="false"' + selected(!config.auto_approve) + '>待管理员审核</option></select></div>' +
+      '</div><p class="hint">关闭注册不影响已有账号。待审核账号可在「用户」页启用。注册必须使用邀请码，邮箱仅用于登录与绑定。</p>' +
+      '<div class="panel-actions"><button type="button" class="btn primary" id="btn-reg-save">保存设置</button></div>' +
+    '</div></div>' +
+    '<div class="panel"><div class="panel-title">邀请码管理</div><div class="panel-body">' +
+      '<p class="hint">新码为 6 位，区分大小写。一码仅可使用一次；注册成功后永久绑定唯一的邮箱与 IP。公众号「码小哥视界」' + (config.wechat_invite_configured ? '发码参数已配置。' : '自动发码尚未配置，可先手工生成。') + '</p>' +
+      '<p class="hint">可勾选本页记录批量删除；新增时优先使用空缺编号，旧码不会恢复。</p>' +
+      '<form class="reg-list-filter" id="reg-invite-filter" method="post">' +
+        '<input id="reg-invite-q" maxlength="36" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="编号、完整邀请码或旧码尾 8 位" aria-label="搜索邀请码">' +
+        '<select id="reg-invite-filter-status" aria-label="邀请码状态"><option value="">全部状态</option><option value="ready">未使用</option><option value="used">已使用</option><option value="revoked">已撤销</option></select>' +
+        '<button type="submit" class="btn">查询</button><button type="button" class="btn primary" id="reg-invite-add">新增邀请码</button>' +
+      '</form><div id="reg-invite-list" aria-live="polite"></div>' +
+    '</div></div>';
+  const save = $('#btn-reg-save');
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      await api('/registration', { method: 'PUT', body: JSON.stringify({
+        enabled: $('#reg-enabled').value === 'true', auto_approve: $('#reg-approve').value === 'true',
+      }) });
+      if (gone(tok)) return;
+      toast('注册设置已保存');
+    } catch (e) { if (!gone(tok)) toast(e.message, 'err'); }
+    finally { if (save.isConnected) save.disabled = false; }
+  });
+  let page = 1, q = '', status = '', seq = 0;
+  const list = $('#reg-invite-list');
+  async function load() {
+    const ticket = ++seq;
+    list.innerHTML = loadingHTML('正在读取邀请码');
+    try {
+      const data = q
+        ? await api('/registration-invites/search', { method: 'POST', body: JSON.stringify({ page, status, q }) })
+        : await api('/registration-invites?' + new URLSearchParams({ page: String(page), status }).toString());
+      if (gone(tok) || ticket !== seq) return;
+      const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+      if (page > pages) { page = pages; return load(); }
+      const rows = data.invites || [];
+      list.innerHTML = '<div class="reg-list-filter"><button type="button" class="btn danger" id="reg-invite-batch-delete" disabled>删除选中</button></div>' +
+        '<div class="table-wrap"><table><thead><tr>' +
+        '<th class="col-sel"><input type="checkbox" id="reg-invite-select-all" aria-label="全选本页邀请码"' + (rows.length ? '' : ' disabled') + '></th>' +
+        '<th>编号</th><th>邀请码</th><th>来源</th><th>绑定邮箱</th><th>绑定 IP</th><th>状态</th><th>备注</th><th>创建时间</th><th>使用时间</th><th class="ops-sticky">操作</th>' +
+        '</tr></thead><tbody>' + (rows.length ? rows.map((r, index) => {
+          const number = r.display_number ?? r.id;
+          const state = r.status === 'ready' ? '未使用' : r.status === 'used' ? '已使用' : '已撤销';
+          const actions = (r.status === 'ready'
+            ? '<button type="button" class="btn sm" data-invite-edit="' + index + '">编辑</button> <button type="button" class="btn sm danger" data-invite-revoke="' + index + '">撤销</button> '
+            : '') + '<button type="button" class="btn sm danger" data-invite-delete="' + index + '" aria-label="删除邀请码 #' + esc(number) + '">删除</button>';
+          const codeCell = r.code
+            ? '<span class="reg-invite-code"><code class="mono">' + esc(r.code) + '</code><button type="button" class="btn sm" data-invite-copy="' + index + '" aria-label="复制邀请码">复制</button></span>'
+            : '<span class="muted" title="原码不可恢复">' + (r.code_hint ? '…' + esc(r.code_hint) : '不可恢复') + '</span>';
+          return '<tr><td class="col-sel"><input type="checkbox" class="reg-invite-row" data-id="' + esc(r.id) + '" aria-label="选择邀请码 #' + esc(number) + '"></td>' +
+            '<td>' + esc(number) + '</td><td>' + codeCell + '</td><td>' + (r.source === 'wechat' ? '公众号' : '手工') +
+            '</td><td>' + esc(r.email || '待绑定') + '</td><td class="mono">' + esc(r.ip_address || '待绑定') + '</td><td>' + state +
+            '</td><td class="reg-invite-note">' + esc(r.note || '—') + '</td><td>' + esc(fmtTime(r.created_at)) + '</td><td>' +
+            esc(r.used_at ? fmtTime(r.used_at) : '—') + '</td><td class="ops-sticky">' + actions + '</td></tr>';
+        }).join('') : '<tr><td class="empty" colspan="11">没有符合条件的邀请码</td></tr>') + '</tbody></table></div>' +
+        '<div class="pager"><span>共 ' + Number(data.total) + ' 条 · 第 ' + page + ' / ' + pages + ' 页</span>' +
+        '<button type="button" class="btn sm" id="reg-invite-prev"' + (page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+        '<button type="button" class="btn sm" id="reg-invite-next"' + (page >= pages ? ' disabled' : '') + '>下一页</button></div>';
+      const refresh = (first) => {
+        if (first) {
+          page = 1; q = ''; status = '';
+          $('#reg-invite-q').value = ''; $('#reg-invite-filter-status').value = '';
+        }
+        return load();
+      };
+      bindBatchDelete({
+        scope: list, rowSel: '.reg-invite-row', allSel: '#reg-invite-select-all', btnSel: '#reg-invite-batch-delete',
+        endpoint: '/registration-invites', isStale: () => gone(tok), reload: () => { void refresh(); },
+        extraHint: '未使用的旧码将失效并释放预绑定；已注册账号与绑定不变。空缺编号可分配给新邀请码。',
+        describeSelection: (ids) => '邀请码编号：' + rows.filter(row => ids.includes(row.id)).map(row => '#' + (row.display_number ?? row.id)).join('、'),
+        successText: (r) => '已删除 ' + r.deleted + ' 条邀请码' + (r.skipped ? '，跳过 ' + r.skipped + ' 条已删除或不存在的记录' : ''),
+      });
+      list.querySelectorAll('[data-invite-copy]').forEach((btn) => btn.addEventListener('click', () => {
+        const code = rows[Number(btn.dataset.inviteCopy)]?.code;
+        if (code) void copyText(code, '邀请码已复制');
+      }));
+      list.querySelectorAll('[data-invite-edit]').forEach((btn) => btn.addEventListener('click', () => registrationInviteEditor(rows[Number(btn.dataset.inviteEdit)], tok, refresh)));
+      list.querySelectorAll('[data-invite-revoke]').forEach((btn) => btn.addEventListener('click', () => registrationInviteDismiss(rows[Number(btn.dataset.inviteRevoke)], tok, refresh, false)));
+      list.querySelectorAll('[data-invite-delete]').forEach((btn) => btn.addEventListener('click', () => registrationInviteDismiss(rows[Number(btn.dataset.inviteDelete)], tok, refresh, true)));
+      $('#reg-invite-prev').addEventListener('click', () => { page--; void load(); });
+      $('#reg-invite-next').addEventListener('click', () => { page++; void load(); });
+    } catch (e) {
+      if (gone(tok) || ticket !== seq) return;
+      list.innerHTML = '<p class="hint" role="alert">' + esc(e.message) + '</p>';
+    }
+  }
+  $('#reg-invite-add').addEventListener('click', () => registrationInviteEditor(null, tok, () => {
+    page = 1; q = ''; status = '';
+    $('#reg-invite-q').value = ''; $('#reg-invite-filter-status').value = '';
+    return load();
+  }));
+  $('#reg-invite-filter').addEventListener('submit', (event) => {
+    event.preventDefault();
+    page = 1;
+    status = $('#reg-invite-filter-status').value;
+    q = $('#reg-invite-q').value.trim();
+    void load();
+  });
+  await load();
+};
+
 PAGES.settings = async () => {
   const tok = navTok();
   $('#main').innerHTML = loadingHTML();
@@ -6744,25 +6808,6 @@ PAGES.settings = async () => {
         '<div class="panel-actions"><button class="btn primary" id="btn-ss-save">保存</button></div>' +
       '</div></div>' +
 
-    // 注册开关。语义与后端 settingOn() 一致: 只有显式 'false' 才算关,
-    // 键不存在(老库)按"开"处理 —— 所以这里用 !== 'false' 而不是 === 'true'。
-    '<div class="panel"><div class="panel-title">注册设置</div>' +
-      '<div class="panel-body">' +
-        '<div class="form-row"><label>开放注册</label><select id="reg-enabled">' +
-          '<option value="true"' + (PS.registration_enabled !== 'false' ? ' selected' : '') + '>开放 —— 登录页显示「立即注册」</option>' +
-          '<option value="false"' + (PS.registration_enabled === 'false' ? ' selected' : '') + '>关闭 —— 注册接口一律 403</option>' +
-        '</select></div>' +
-        '<div class="form-row"><label>新账号状态</label><select id="reg-approve">' +
-          '<option value="true"' + (PS.registration_auto_approve !== 'false' ? ' selected' : '') + '>直接可用 —— 注册完即可登录</option>' +
-          '<option value="false"' + (PS.registration_auto_approve === 'false' ? ' selected' : '') + '>待审核 —— 管理员在「用户」页启用后才能登录</option>' +
-        '</select>' +
-        '<p class="hint">注册页在 <code>/register</code>(登录页底部有入口)。注册出来的账号固定 <strong>role=user</strong>、余额 0, ' +
-          '只能看自己的 Key 与调用记录; 想要更多权限请在「用户」页改角色。</p>' +
-        '<p class="hint">选「待审核」时, 新账号落库为 <code>disabled</code>, 注册成功后会提示"等管理员审核"。' +
-          '关闭注册只影响新注册, 已有账号不受影响。</p></div>' +
-        '<div class="panel-actions"><button class="btn primary" id="btn-reg-save">保存</button></div>' +
-      '</div></div>' +
-
     '<div class="panel"><div class="panel-title">退出登录</div>' +
       '<div style="padding:16px"><button class="btn danger" id="btn-settings-logout">退出登录</button></div></div>';
 
@@ -6784,27 +6829,6 @@ PAGES.settings = async () => {
       await api('/settings', {
         method: 'PUT',
         body: JSON.stringify({ settings: { self_service_group_id: $('#ss-group').value } }),
-      });
-      toast('已保存');
-    } catch (e) {
-      toast(e.message, 'err');
-    } finally {
-      btn.disabled = false; btn.textContent = '保存';
-    }
-  });
-
-  $('#btn-reg-save').addEventListener('click', async () => {
-    const btn = $('#btn-reg-save');
-    btn.disabled = true; btn.textContent = '保存中…';
-    try {
-      await api('/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          settings: {
-            registration_enabled: $('#reg-enabled').value,
-            registration_auto_approve: $('#reg-approve').value,
-          },
-        }),
       });
       toast('已保存');
     } catch (e) {

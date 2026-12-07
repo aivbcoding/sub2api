@@ -35,15 +35,15 @@ async function main() {
   // 2. 站点信息 + 根目录行为
   console.log('\n[2] 站点信息与根目录');
   {
-    // `/` 现在是控制台首页(未登录 302 到 /login), 机器可读的站点信息搬到了 /api/info
+    // `/` 现在是控制台首页(未登录 302 到 /home?login=1), 机器可读的站点信息搬到了 /api/info
     const r = await fetch(`${BASE}/api/info`);
     const j = await r.json().catch(() => ({}));
     check('GET /api/info 返回 200', r.status === 200, `status=${r.status}`);
     check('包含 endpoints 列表', Array.isArray(j.endpoints), JSON.stringify(j).slice(0, 120));
 
     const root = await fetch(`${BASE}/`, { redirect: 'manual' });
-    check('未登录 GET / 是 302 到 /login(根目录即控制台)',
-      root.status === 302 && (root.headers.get('location') ?? '') === '/login',
+    check('未登录 GET / 是 302 到 /home?login=1(根目录即控制台)',
+      root.status === 302 && (root.headers.get('location') ?? '') === '/home?login=1',
       `status=${root.status} location=${root.headers.get('location')}`);
   }
 

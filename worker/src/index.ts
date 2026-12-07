@@ -40,9 +40,10 @@ import {
   verifyPassword,
 } from './admin-auth';
 import { handleAdminApi, handleRegister, getRegisterConfig } from './admin-api';
-import { sendVerifyCode } from './verify-code';
 import { renderAdminPage } from './admin-ui';
 import { renderHomePage } from './home-ui';
+import { handleWechatInvite } from './wechat-invite';
+import wechatInviteQr from './wechat-invite-qr.bin';
 
 export { AccountCoordinator } from './durable-object';
 
@@ -89,8 +90,24 @@ const CONSOLE_PAGES = new Set([
   'announce',
   'roles',
   'profile',
+  'registration',
   'settings',
 ]);
+
+const HOME_LOGIN_PATH = '/home?login=1';
+
+// Only known local console menus are valid return targets. Legacy bookmarks may
+// include a suffix; the console itself resolves those to the first path segment.
+function consoleLoginTarget(next: string | null): string {
+  if (!next || next.length > 512 || /[\\\s?#]/.test(next)) return '/';
+  const page = /^\/([a-z0-9_-]+)(?:\/|$)/.exec(next)?.[1];
+  return page && CONSOLE_PAGES.has(page) ? '/' + page : '/';
+}
+
+function homeLoginLocation(next: string | null): string {
+  const target = consoleLoginTarget(next);
+  return target === '/' ? HOME_LOGIN_PATH : HOME_LOGIN_PATH + '&next=' + encodeURIComponent(target);
+}
 
 /**
  * cc-switch 余额模版的兼容路径: `[/<seg>][/v1]/user/balance`。
@@ -130,7 +147,7 @@ export default {
     }
 
     // ---- 站点信息 (机器可读, 公开) ----
-    // 原先挂在 `/`; 现在 `/` 是控制台首页(未登录会 302 到 /login), 所以搬到独立路径。
+    // 根路径是控制台；访客进入时由公开首页的登录弹窗接管。
     if (pathname === '/api/info') {
       return jsonResponse(
         {
@@ -148,7 +165,7 @@ export default {
             'POST /v1beta/models/{model}:generateContent',
           ],
           console: '/dashboard',
-          login: '/login',
+          login: HOME_LOGIN_PATH,
           register: '/register',
           // 菜单路径直接挂域名根下(无 /admin 前缀), 页面清单见 CONSOLE_PAGES
           pages: Array.from(CONSOLE_PAGES),
@@ -158,10 +175,10 @@ export default {
       );
     }
 
-    // 公开首页只匹配这两个路径，保留 /home/v1/... 作为可能的网关入口。
-    if (pathname === '/home' || pathname === '/home/') {
+    // Legacy login URLs stay valid, but no longer serve a separate sign-in page.
+    if (pathname === '/login' || pathname === '/login/') {
       if (request.method === 'GET' || request.method === 'HEAD') {
-        return renderHomePage(request.method === 'HEAD');
+        return redirectTo(homeLoginLocation(url.searchParams.get('next')));
       }
       return errorResponse(405, 'invalid_request_error', 'Method not allowed.', undefined, {
         allow: 'GET, HEAD, OPTIONS',
@@ -169,39 +186,50 @@ export default {
       });
     }
 
+    // 公开首页只匹配这两个路径，保留 /home/v1/... 作为可能的网关入口。
+    if (pathname === '/home' || pathname === '/home/') {
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const loginTarget = url.searchParams.get('login') === '1' ? consoleLoginTarget(url.searchParams.get('next')) : '';
+        return renderHomePage(request.method === 'HEAD', loginTarget);
+      }
+      return errorResponse(405, 'invalid_request_error', 'Method not allowed.', undefined, {
+        allow: 'GET, HEAD, OPTIONS',
+        'cache-control': 'no-store',
+      });
+    }
+
+    // The QR image is public, but issuing a code requires a signed, encrypted callback.
+    if (pathname === '/api/auth/wechat-invite-qr') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response(null, { status: 405, headers: { allow: 'GET, HEAD, OPTIONS' } });
+      }
+      return new Response(request.method === 'HEAD' ? null : wechatInviteQr, {
+        headers: {
+          'content-type': 'image/jpeg', 'cache-control': 'public, max-age=300',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+    if (pathname === '/api/auth/wechat-invite') {
+      return handleWechatInvite(request, env as unknown as import('./types').Env);
+    }
+
     // ---- 控制台 (页面) ----
     // 菜单路径直接挂在**域名根下**: /dashboard、/users、/profile ...
     // (2026-09-21 起去掉了 /admin 前缀 —— 用户要求"直接使用域名加菜单名")。
-    // 未登录一律 302 去 /login; 带上 next 是为了从深链接被踢回后还能回到原处。
-    //
-    // 判断方式: 第一段是不是一个"已知控制台页面"。这样新增菜单时只改
-    // CONSOLE_PAGES 一处, 不用再往这里堆 pathname === 判断。
-    // 注意: /api/info 与 /health 必须在上面先返回, 否则会被这里当成页面请求。
+    // 未登录时到公开首页打开登录弹窗，登录后可回到原控制台菜单。
     const firstSeg = pathname.split('/')[1] ?? '';
     if (
       pathname === '/' ||
-      pathname === '/login' ||
       pathname === '/register' ||
-      CONSOLE_PAGES.has(firstSeg)
+      // Only the exact new /registration page is reserved; preserve old /registration/v1/... entries.
+      (CONSOLE_PAGES.has(firstSeg) && (firstSeg !== 'registration' || pathname === '/registration' || pathname === '/registration/'))
     ) {
-      // /login 与 /register 本身永远直接给页面(客户端自己决定显示哪个视图),
-      // 否则未登录访问它们会被自己再重定向一次, 变成死循环。
-      if (pathname !== '/login' && pathname !== '/register') {
+      if (pathname !== '/register') {
         const me = await requireAdmin(request, env as unknown as import('./types').Env);
-        if (!me.ok) {
-          const next = pathname === '/' ? '' : pathname;
-          return redirectTo(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`);
-        }
+        if (!me.ok) return redirectTo(homeLoginLocation(pathname));
       }
       return renderAdminPage();
-    }
-
-    // ---- 邮箱验证码 (公开, 不需要会话) ----
-    // 必须在 /api/admin/* 之前: handleAdminRequest 只有在 /api/admin* 下才会被调用,
-    // 而 send-verify-code 的路由在 handleAdminRequest 内部, 路径是 /api/auth/*,
-    // 不提前转发就永远 404。
-    if (pathname === '/api/auth/send-verify-code') {
-      return handleAdminRequest(request, env, pathname);
     }
 
     // ---- 后台 API ----
@@ -394,32 +422,6 @@ async function handleAdminRequest(request: Request, env: never, pathname: string
       return handleRegister(e, body, request);
     }
     return adminJson({ error: { message: 'Method not allowed.' } }, 405);
-  }
-
-  // ---- 发送邮箱验证码 (公开, 不需要会话) ----
-  // 前置验证码能力(邮箱注册/密码重置/邮箱绑定共用)。
-  // 校验 + 限流 + 状态机都在 verify-code.ts, 这里只是路由。
-  if (pathname === '/api/auth/send-verify-code') {
-    if (method !== 'POST') {
-      return adminJson({ error: { message: 'Method not allowed.' } }, 405);
-    }
-    let body: { email?: string; purpose?: string; turnstile_token?: string };
-    try {
-      body = (await request.json()) as { email?: string; purpose?: string; turnstile_token?: string };
-    } catch {
-      return adminJson({ error: { message: 'Invalid JSON body.' } }, 400);
-    }
-    const result = await sendVerifyCode(
-      e,
-      String(body.email ?? ''),
-      String(body.purpose ?? ''),
-      body.turnstile_token,
-      request,
-    );
-    return adminJson(
-      result.ok ? { ok: true, message: result.message, ...(result.debug_code ? { debug_code: result.debug_code } : {}) } : { error: { message: result.message } },
-      result.status,
-    );
   }
 
   // ---- 其余: 需会话 + 菜单权限(权限在 handleAdminApi 里逐资源判定) ----

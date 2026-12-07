@@ -239,7 +239,7 @@ check('登录后按角色收侧栏', /applyMenus\(data\.menus\)/.test(inline));
 check('启动时按角色收侧栏', /applyMenus\(me\.menus\)/.test(inline));
 check('登出/过期时清空菜单缓存(不留上一个角色的侧栏)',
   /function showLogin\(\)[\s\S]*?ALLOWED_MENUS = null/.test(inline));
-check('登出时地址栏切回 /login', /location\.pathname !== '\/login'/.test(inline));
+check('会话过期/登出时回首页弹登录窗', /window\.location\.replace\('\/home\?login=1'/.test(inline));
 check('登录支持 ?next= 回跳', /new URLSearchParams\(location\.search\)\.get\('next'\)/.test(inline));
 check('用户表单的角色下拉来自后端 roles', /PAGES\._roles/.test(inline));
 check('角色下拉会补上"已失效"的当前值', /已失效/.test(inline));
@@ -267,17 +267,20 @@ check('用户页绑定了批量删除', /rowSel: '\.usr-row'[\s\S]{0,160}endpoin
 
 // ---------- 9. 控制台路径 = 域名根下(无 /admin 前缀) + 未登录重定向 ----------
 console.log('\n[9] 控制台路径挂在域名根下');
-check('/ 与 /login 都返回控制台页面',
-  /pathname === '\/' \|\|[\s\S]{0,160}pathname === '\/login'/.test(indexTs));
+check('/ 返回控制台页面',
+  /pathname === '\/' \|\|[\s\S]{0,160}pathname === '\/register'/.test(indexTs));
 check('控制台页面清单 CONSOLE_PAGES 存在', /const CONSOLE_PAGES = new Set\(\[/.test(indexTs));
 check('页面判定走 CONSOLE_PAGES(第一段白名单)',
   /CONSOLE_PAGES\.has\(firstSeg\)/.test(indexTs));
 check('🗑️ 不再有 /admin/<page> 页面路由',
   !/pathname === '\/admin'/.test(indexTs) && !/pathname\.startsWith\('\/admin\/'\)/.test(indexTs));
-check('未登录 302 到 /login', /return redirectTo\(`\/login/.test(indexTs));
+check('未登录 302 到首页弹登录窗', /redirectTo\(homeLoginLocation\(pathname\)\)/.test(indexTs));
 check('重定向带 no-store(不被浏览器缓存)', /'cache-control': 'no-store'/.test(indexTs));
-check('/login 与 /register 自身不再重定向(避免死循环)',
-  /if \(pathname !== '\/login' && pathname !== '\/register'\)/.test(indexTs));
+check('旧 /login 链接重定向到首页弹窗(自身不再是独立登录页)',
+  /pathname === '\/login' \|\| pathname === '\/login\/'/.test(indexTs) &&
+  /redirectTo\(homeLoginLocation\(url\.searchParams\.get\('next'\)\)\)/.test(indexTs));
+check('/login 分支只处理 GET/HEAD, 其余方法 405',
+  /pathname === '\/login' \|\| pathname === '\/login\/'[\s\S]{0,400}Method not allowed/.test(indexTs));
 check('/register 也返回控制台页面', /pathname === '\/register'/.test(indexTs));
 check('原根 JSON 信息搬到 /api/info', /pathname === '\/api\/info'/.test(indexTs));
 check('/api/info 的 console 指向 /dashboard', /console: '\/dashboard'/.test(indexTs));
@@ -307,24 +310,27 @@ check('注册接口在鉴权闸门之前(公开)',
   indexTs.indexOf("'/api/admin/register'") <
     indexTs.lastIndexOf('const auth = await requireAdmin(request, e);'));
 check('后端有 handleRegister', /export async function handleRegister\(/.test(apiTs));
-check('注册 INSERT 里 role 是字面量 user(不接受请求体)',
-  /INSERT INTO users[\s\S]{0,200}VALUES \(\?1, \?2, 'user'/.test(apiTs));
-// 特权字段检查必须**只看 handleRegister 的函数体** —— admin-api.ts 里合法的
-// 「管理员建用户」接口本来就会绑定 body.role, 全文扫描会把那条正常路径误判成漏洞。
 const regBlock = apiTs.match(/export async function handleRegister[\s\S]*?\n\}\n/);
 check('切出 handleRegister 函数体', !!regBlock);
 const regBody = regBlock ? regBlock[0] : '';
+check('注册 INSERT 里 role 是字面量 user(不接受请求体)', /INSERT INTO users[\s\S]{0,160}SELECT \?1, \?2, 'user'/.test(regBody));
 check('注册不绑定角色/余额等特权字段',
   !/body\.(role|balance|frozen_balance|concurrency|status|platform_access)/.test(regBody));
 check('注册开关走 settings(registration_enabled)', /REGISTRATION_SETTING = 'registration_enabled'/.test(apiTs));
 check('注册默认状态走 settings(registration_auto_approve)', /AUTO_APPROVE_SETTING = 'registration_auto_approve'/.test(apiTs));
 check('只有显式 false 才算关(与门户时期语义一致)', /toLowerCase\(\) !== 'false'/.test(apiTs));
-check('关掉注册时接口返回 403', /管理员已关闭注册/.test(apiTs));
+check('关掉注册时接口返回 403', /管理员已关闭注册[\s\S]{0,140}403\)/.test(apiTs));
 check('邮箱已注册返回 409', /该邮箱已注册[\s\S]{0,140}409\)/.test(apiTs));
-check('邮箱正则不要求域名带点(兼容 admin@local)', /REGISTER_EMAIL_RE = \/\^\[\^\\s@\]\+@\[\^\\s@\.\]\+/.test(apiTs));
-check('注册进审计日志', /'register:' \+ email/.test(apiTs));
-check('设置页有注册开关', /id="reg-enabled"/.test(html) && /id="reg-approve"/.test(html));
-check('设置页写入 registration_enabled', /registration_enabled: \$\('#reg-enabled'\)\.value/.test(inline));
+check('注册进审计日志', /'register:' \+ email/.test(regBody));
+check('注册与邀请码核销同一 D1 batch', /DB\.batch[\s\S]{0,240}claimRegistrationInvite\(env\.DB, claim\)/.test(regBody));
+check('注册设置及邀请码 API 都由 registration 菜单保护',
+  /registration: 'registration'/.test(apiTs) && /'registration-invites': 'registration'/.test(apiTs) &&
+  /!canAccessMenu\(auth, 'registration'\)\) return forbidden/.test(apiTs));
+const registrationPage = inline.match(/PAGES\.registration = async \(\) => \{[\s\S]*?\n\};/)?.[0] ?? '';
+const settingsPage = inline.match(/PAGES\.settings = async \(\) => \{[\s\S]*?\n\};/)?.[0] ?? '';
+check('注册开关只在注册管理页，系统设置无重复配置',
+  /id="reg-enabled"/.test(registrationPage) && /id="reg-approve"/.test(registrationPage) &&
+  /api\('\/registration', \{ method: 'PUT'/.test(registrationPage) && !/id="reg-enabled"/.test(settingsPage));
 
 // ---------- 11. 加载态: 进度条 + 转圈 ----------
 console.log('\n[11] 加载态');

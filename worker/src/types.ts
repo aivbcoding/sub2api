@@ -12,6 +12,8 @@ export interface Env {
   /** /v1/models 列表模式: auto(默认) | local | upstream */
   MODELS_LIST_MODE?: string;
   ADMIN_JWT_SECRET?: string;
+  /** Stable, private seed-derivation key for six-character registration codes. */
+  REGISTRATION_INVITE_SECRET?: string;
   [key: string]: unknown;
 }
 

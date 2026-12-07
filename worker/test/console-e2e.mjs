@@ -4,7 +4,7 @@
  *
  * 覆盖的事(全部都要真的登录、真的发请求, 静态守卫管不到这些):
  *   [1] 统一登录: 管理员用 users 表的账号密码登录, 响应带回 role/menus
- *   [2] 未登录访问 / 与 /admin/* 会 302 到 /login; /login 自己不重定向(避免死循环)
+ *   [2] 未登录访问控制台会 302 到 /home?login=1; 旧 /login 链接也重定向到首页弹窗
  *   [3] 角色 CRUD: 新建自定义角色、内置角色不可改/不可删、被引用的角色不可删
  *   [4] 菜单权限就是接口权限: 业务用户拿不到菜单的接口一律 403, 不是"藏起来"
  *   [5] 自助 Key: 只能看/发/删自己的, 越权删除要 404 而不是"删成功"
@@ -16,7 +16,10 @@
  * 用法:
  *   ADMIN_PASS=<管理员密码> node tools/run-e2e.mjs 8787 test/console-e2e.mjs
  *   未提供 ADMIN_PASS 时自动跳过(退出码 0), 便于无人值守跑全量。
+ *   注册场景需在隔离的本地库运行。先执行 npm run db:migrate-invites:local，并在本地配置 REGISTRATION_INVITE_SECRET。
  */
+import { randomBytes } from 'node:crypto';
+
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8787';
 const USER = process.env.ADMIN_USER ?? 'admin';
 const PASS = process.env.ADMIN_PASS ?? '';
@@ -74,12 +77,16 @@ async function main() {
     process.exit(0);
   }
 
-  // ---- [0] 路由: 根目录即控制台, 未登录 302 到 /login ----
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(BASE).hostname)) {
+    throw new Error('请用隔离的本地数据库运行本测试，不要将 BASE_URL 指向线上。');
+  }
+
+  // ---- [0] 路由: 根目录即控制台, 未登录 302 到首页弹登录窗 ----
   console.log('\n[0] 根目录 / 未登录重定向 / 门户已消失');
   {
     const root = await fetch(`${BASE}/`, { redirect: 'manual' });
     check('未登录 GET / -> 302', root.status === 302, `status=${root.status}`);
-    check('Location 指向 /login', (root.headers.get('location') ?? '') === '/login',
+    check('Location 指向 /home?login=1', (root.headers.get('location') ?? '') === '/home?login=1',
       `location=${root.headers.get('location')}`);
     check('重定向带 no-store(不被浏览器缓存)', (root.headers.get('cache-control') ?? '').includes('no-store'));
 
@@ -95,16 +102,21 @@ async function main() {
     check('旧路径 GET /admin/users 已 404(不再重定向)', oldAdmin.status === 404, `status=${oldAdmin.status}`);
 
     const lg = await fetch(`${BASE}/login`, { redirect: 'manual' });
-    check('GET /login -> 200 页面(自身不再重定向, 否则死循环)', lg.status === 200, `status=${lg.status}`);
-    const lgHtml = await lg.text();
-    check('/login 返回 HTML 且含登录表单', lgHtml.includes('id="login-view"') && lgHtml.includes('id="login-btn"'));
-    check('登录页文案不写死"管理员"(业务用户也要能进)', !lgHtml.includes('请输入管理员账号和密码'));
+    check('旧 GET /login -> 302 到首页弹窗', lg.status === 302, `status=${lg.status}`);
+    check('/login 重定向到 /home?login=1', (lg.headers.get('location') ?? '') === '/home?login=1',
+      `location=${lg.headers.get('location')}`);
+    const deepLogin = await fetch(`${BASE}/login?next=%2Fprofile`, { redirect: 'manual' });
+    check('/login?next= 保留回跳目标',
+      (deepLogin.headers.get('location') ?? '').includes('next=%2Fprofile'),
+      `location=${deepLogin.headers.get('location')}`);
+    const lgPost = await fetch(`${BASE}/login`, { method: 'POST', redirect: 'manual' });
+    check('POST /login -> 405', lgPost.status === 405, `status=${lgPost.status}`);
 
     const info = await fetch(`${BASE}/api/info`);
     const infoJson = await info.json().catch(() => ({}));
     check('GET /api/info -> 200(原根 JSON 信息搬到这里)', info.status === 200, `status=${info.status}`);
     check('/api/info 有 endpoints 列表', Array.isArray(infoJson.endpoints));
-    check('/api/info 指向 console 与 login', infoJson.console === '/dashboard' && infoJson.login === '/login',
+    check('/api/info 指向 console 与首页登录弹窗', infoJson.console === '/dashboard' && infoJson.login === '/home?login=1',
       JSON.stringify(infoJson).slice(0, 160));
 
     const portal = await fetch(`${BASE}/portal`, { redirect: 'manual' });
@@ -444,12 +456,19 @@ async function main() {
     console.log('\n[11] 自助注册 (公开接口)');
     const regEmail = `e2e-reg-${stamp}@local`;
     const REG_PWD = 'register-pwd-1';
-    const postRegister = (payload) =>
+    const postRegister = (payload, ip = '2001:db8::1') =>
       fetch(`${BASE}/api/admin/register`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
         body: JSON.stringify(payload),
       });
+    const testIp = () => '2001:db8:' + randomBytes(8).toString('hex').match(/.{4}/g).join(':') + '::1';
+    const makeInvite = async () => {
+      const r = await call('/api/admin/registration-invites', { method: 'POST', body: '{}' });
+      if (r.status !== 201 || !r.json.code) throw new Error('本地邀请码未生成，请在隔离库应用迁移并配置邀请码密钥。');
+      check('新增邀请码为含三类字符的 6 位短码', /^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(r.json.code));
+      return r.json.code;
+    };
 
     const rcfgRes = await fetch(`${BASE}/api/admin/register`);
     check('GET /register 配置 200(公开, 无需会话)', rcfgRes.status === 200, `status=${rcfgRes.status}`);
@@ -460,15 +479,17 @@ async function main() {
       JSON.stringify(rcfg));
 
     // 故意夹带 role=admin / balance / status —— 一个都不能生效
+    const inviteCode = await makeInvite();
     const regRes = await postRegister({
       email: regEmail,
       username: `e2eReg${stamp}`,
       password: REG_PWD,
+      invite_code: inviteCode,
       role: 'admin',
       balance: 999999,
       status: 'active',
       platform_access: 'openai,gemini',
-    });
+    }, testIp());
     const regJson = await regRes.json().catch(() => ({}));
     check('未登录也能注册 200', regRes.status === 200,
       `${regRes.status} ${JSON.stringify(regJson).slice(0, 200)}`);
@@ -506,24 +527,25 @@ async function main() {
       Number(regRow.balance) === 50 && String(regRow.platform_access ?? '') === '',
       JSON.stringify({ balance: regRow.balance, pa: regRow.platform_access }));
 
-    const dupRes = await postRegister({ email: regEmail, password: REG_PWD });
-    check('重复邮箱注册 -> 409', dupRes.status === 409, `status=${dupRes.status}`);
+    const dupRes = await postRegister({ email: regEmail, password: REG_PWD, invite_code: inviteCode }, testIp());
+    check('已使用的邀请码不能再次注册 -> 403', dupRes.status === 403, `status=${dupRes.status}`);
     const shortRes = await postRegister({ email: `e2e-short-${stamp}@local`, password: 'short' });
     check('过短密码 -> 400', shortRes.status === 400, `status=${shortRes.status}`);
     const badMail = await postRegister({ email: 'not-an-email', password: REG_PWD });
     check('非法邮箱 -> 400', badMail.status === 400, `status=${badMail.status}`);
-    const spaced = await postRegister({ email: `  E2E-Case-${stamp}@Local  `, password: REG_PWD });
+    const spacedCode = await makeInvite();
+    const spaced = await postRegister({ email: `  E2E-Case-${stamp}@Local  `, password: REG_PWD, invite_code: spacedCode }, testIp());
     check('邮箱大小写/空格归一化后仍可注册', spaced.status === 200, `status=${spaced.status}`);
     const spacedJson = await spaced.json().catch(() => ({}));
     if (spacedJson.id) createdUsers.push(spacedJson.id);
-    const caseDup = await postRegister({ email: `e2e-case-${stamp}@local`, password: REG_PWD });
-    check('归一化后同邮箱仍判重 -> 409', caseDup.status === 409, `status=${caseDup.status}`);
+    const caseDup = await postRegister({ email: `e2e-case-${stamp}@local`, password: REG_PWD, invite_code: await makeInvite() }, testIp());
+    check('归一化后邮箱不能绑定第二个邀请码 -> 403', caseDup.status === 403, `status=${caseDup.status}`);
 
     // ---- [12] 关闭注册后接口一律 403 ----
     console.log('\n[12] 关闭注册');
-    await call('/api/admin/settings', {
+    await call('/api/admin/registration', {
       method: 'PUT',
-      body: JSON.stringify({ settings: { registration_enabled: 'false' } }),
+      body: JSON.stringify({ enabled: false, auto_approve: rcfg.auto_approve }),
     });
     try {
       const offCfg = await (await fetch(`${BASE}/api/admin/register`)).json().catch(() => ({}));
@@ -531,14 +553,13 @@ async function main() {
       const offRes = await postRegister({ email: `e2e-off-${stamp}@local`, password: REG_PWD });
       check('关闭注册后 POST -> 403', offRes.status === 403, `status=${offRes.status}`);
     } finally {
-      // 必须恢复, 否则本地库会一直关着注册, 后面的用例/人工验证都会被坑
-      await call('/api/admin/settings', {
+      await call('/api/admin/registration', {
         method: 'PUT',
-        body: JSON.stringify({ settings: { registration_enabled: 'true' } }),
+        body: JSON.stringify({ enabled: rcfg.enabled, auto_approve: rcfg.auto_approve }),
       });
     }
     const backOn = await (await fetch(`${BASE}/api/admin/register`)).json().catch(() => ({}));
-    check('恢复后注册重新可用', backOn.enabled === true, JSON.stringify(backOn));
+    check('恢复后注册重新可用', backOn.enabled === rcfg.enabled, JSON.stringify(backOn));
 
     // ---- [13] 新增菜单: 概览 / 数据看板 / 使用日志 / 个人资料 ----
     console.log('\n[13] 新增菜单接口(概览/数据看板/使用日志/个人资料)');

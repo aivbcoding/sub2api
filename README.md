@@ -20,7 +20,6 @@ sub2api/
 ├── README.md        # 本文档：项目导览
 ├── LICENSE          # LGPL-3.0
 ├── worker/          # ★ 主项目：Cloudflare Workers 网关 + 管理后台（全部核心代码）
-├── mail-worker/     # 独立邮件网关 Worker（只负责发验证码邮件，走 Resend）
 ├── docs/            # 运维知识库（踩坑记录/排查手册/资源快照）
 └── upstream/        # 上游原版项目源码（Go+Vue），只读参考，不编译不部署
 ```
@@ -28,7 +27,6 @@ sub2api/
 | 目录 | 一句话说明 |
 |---|---|
 | `worker/` | **你看的 90% 的代码都在这**：网关转发、计费、调度、管理后台前端+API 全在一个 Worker 里 |
-| `mail-worker/` | 安全邮件发信网关：Bearer 鉴权 + 参数白名单 + 固定模板 + Resend 幂等发信 |
 | `docs/` | 生产运维经验沉淀：路由机制、故障排查、修复记录、资源快照、环境备忘 |
 | `upstream/` | 原版 Go 项目（400+ 路由、Ent ORM、Redis），移植时的行为参考，**改本项目不用动它** |
 
@@ -64,7 +62,7 @@ sub2api/
 | `billing.ts` | 计费公式 + 计费窗口翻转；价格只来自 `model_pricing` 表和 `settings.model_pricing_default` |
 | `billing-repo.ts` | D1 `batch()` 原子扣费（幂等键 `request_id + api_key_id`） |
 | `models.ts` | `GET /v1/models`：多上游模型聚合 + 白名单过滤 |
-| `verify-code.ts` | 邮箱验证码模块：生成/校验/HMAC 哈希/限流/Turnstile 服务端校验/调 mail-worker（**当前已停用**，见下文） |
+| `registration-invites.ts` | 邀请码管理、邮箱与 IP 绑定及一次性核销 |
 | `admin-auth.ts` | 后台鉴权：PBKDF2 密码 + HMAC JWT + 统一登录（users 表 + roles.menus） |
 | `admin-api.ts` | 后台 REST API（用户/Key/账号/分组/定价/公告/审计…），约 3600+ 行 |
 | `admin-ui.ts` | **整个管理后台前端**（内嵌 HTML+CSS+JS 巨型模板字面量，约 19 万字符） |
@@ -87,7 +85,7 @@ sub2api/
 | `schema-user-platform-access.sql` | 用户平台访问控制 |
 | `schema-user-checkins.sql` | 签到表（`toMicro`：1 USD = 1e8 微美元） |
 | `schema-announcements.sql` | 公告 |
-| `schema-email-verify.sql` | 邮箱验证码两张表（codes 状态机 + 发送限流日志） |
+| `schema-registration-invites.sql` | 注册邀请码与邮箱、IP 唯一绑定 |
 | `schema-model-pricing-account.sql` | 账号级定价关联 |
 | `rollback-group1-allowlist.sql` | 回滚：分组白名单停用（只影响 /v1/models 展示） |
 
@@ -140,29 +138,9 @@ npm run db:query       # 查 D1
 
 ---
 
-## mail-worker/ —— 邮件网关（独立工程）
+## 注册管理
 
-只干一件事：**被主站调用 → 调 Resend 发验证码邮件**。
-
-```
-mail-worker/
-├── src/index.ts     # 全部逻辑：Bearer 鉴权 → 参数白名单 → 固定模板 → Resend（request_id 幂等）
-├── wrangler.toml    # name/main/compatibility + MAIL_FROM_ADDR（当前 noreply@ijd.ccwu.cc）
-├── package.json     # 仅 devDependencies（wrangler/tsc），无运行时依赖
-└── README.md        # 部署与调用说明
-```
-
-- 鉴权：`Authorization: Bearer SUB2API_WORKER_SECRET`（与主站 `MAIL_WORKER_SECRET` 同值）
-- 白名单参数：`request_id / to / code(6位数字) / purpose / expire_minutes`；**不接受**任意 subject/html/from
-- 线上：`https://sub2api-mail-worker.1003759845.workers.dev`
-- 部署：`cd mail-worker && npx wrangler secret put SUB2API_WORKER_SECRET / RESEND_API_KEY && npx wrangler deploy`
-
-### 邮箱验证码功能当前状态：**已停用（2026-09-23）**
-
-- 原因：Resend 发件域名 `ijd.ccwu.cc` 的 DNS 记录（托管在 HE.net，**不是 Cloudflare**）一直未配置，无法验证
-- 停用方式：删除线上 `TURNSTILE_SECRET_KEY` secret + 重新部署 → 后端 `verification_required:false`，注册页自动隐藏验证码区、走旧注册流程
-- 恢复方式：`wrangler secret put TURNSTILE_SECRET_KEY` → `wrangler deploy`，代码零改动
-- 代码全部保留（`verify-code.ts` + schema + 双 Turnstile 前端），随时可启用
+后台左侧「注册管理」设置开放注册、新账号状态和邀请码。注册时，邮箱仅作为登录标识及邀请码绑定字段；邀请码与邮箱、IP 在建号成功时一次性绑定。
 
 ---
 

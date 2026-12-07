@@ -161,29 +161,15 @@ npx wrangler deploy
 > `node tools/migrate-admin-accounts.mjs --apply`，它会把管理员并进 `users`
 > 并**保留原密码**。忘记密码用 `node tools/backfill-user-passwords.mjs --user <账号> "新密码"` 救砖。
 
-### 邮箱验证码注册（可选，推荐开启）
+### 注册管理与邀请码
 
-注册流程可选启用「Turnstile 人机验证 + 邮箱验证码」：
+左侧「注册管理」控制开放注册、新账号状态和邀请码。邮箱用于登录及邀请码绑定，只校验格式和唯一性，不发送邮件。邀请码在成功建号时与邮箱和访问者 IP 一起绑定、核销；已使用的绑定不会因删号而释放。
 
-```bash
-# 1) 建验证码表
-npx wrangler d1 execute sub2api --file=./schema/schema-email-verify.sql --remote -y
+后台可新增、查询、编辑和撤销未使用的邀请码，也可单条删除，或勾选当前页后批量删除任意状态的邀请码。撤销保留可查询记录；删除后记录从列表、搜索和详情移除。未用码失效并释放预绑定，已用码保留账号和绑定。新增时优先使用最小的已删除编号，现有记录不改号；只复用显示编号，旧邀请码不会重新生效或重新分配。新码固定 6 位，同时含大写字母、小写字母和数字，区分大小写；有「注册管理」权限才能查看完整码、复制和管理。未使用且未撤销的旧长码仍可用；历史手工长码只保留哈希和末 8 位，无法补显示或复制原码。六位码注册尝试按 IPv4 地址或 IPv6 `/64` 网段限流。
 
-# 2) 部署独立邮件网关 Worker(见 sub2api/mail-worker/README.md), 拿到 URL
+D1 按顺序应用 `schema/schema-registration-invites.sql`、`schema/schema-registration-invite-short-codes.sql`、`schema/schema-registration-invite-deletions.sql` 和 `schema/schema-registration-invite-numbers.sql`；已上线单条删除的库只需最后一项。本地可执行 `npm run db:migrate-invites:local`。编号表和触发器保留现有可见记录的编号，并回收已删除记录的空位；后端修改操作仍使用不会复用的内部 ID。新增六位码需要在 Worker 配置 `REGISTRATION_INVITE_SECRET`，使用独立、至少 32 字符的随机密钥。密钥须稳定并安全备份，否则已发出的六位码无法恢复或使用。回退到尚未支持编号复用的版本时，页面会改用内部 ID 展示，但不会让已删码重新生效。
 
-# 3) 配置主站 Secret
-npx wrangler secret put TURNSTILE_SECRET_KEY   # Cloudflare Turnstile Siteverify 密钥
-npx wrangler secret put TURNSTILE_HOSTNAMES    # 例如 aixm.ccwu.cc,sub2api.aixm.ccwu.cc
-npx wrangler secret put MAIL_WORKER_URL        # https://<mail-worker>/send
-npx wrangler secret put MAIL_WORKER_SECRET     # 与邮件 Worker 的 SUB2API_WORKER_SECRET 一致
-npx wrangler secret put VERIFY_CODE_PEPPER     # 验证码 HMAC 用 Pepper(随机长字符串)
-```
-
-`TURNSTILE_SITE_KEY`（公开值）已写入 `wrangler.toml` 的 `[vars]`。
-
-**降级规则**：未配置 `TURNSTILE_SECRET_KEY` 时注册页不显示验证码区、注册走旧流程（不破坏现有用户）；
-未配置 `MAIL_WORKER_URL` 且 `DEBUG_MAIL=1` 时进入调试模式（不真发信，验证码回显到表单上方横幅），
-方便本地/无发信环境联调完整注册链路。生产**禁止**开 `DEBUG_MAIL`。
+公众号取码需要将「邀请码」消息接入 `/api/auth/wechat-invite`（安全模式、XML），并通过 Worker 密钥配置 `WECHAT_INVITE_TOKEN`、`WECHAT_INVITE_AES_KEY`、`WECHAT_INVITE_APP_ID`、`WECHAT_INVITE_SIGNING_KEY`。不要覆盖公众号已有消息路由；未接通时可由管理员手工发码。
 
 ### 角色与菜单权限
 

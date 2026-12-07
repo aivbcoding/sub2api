@@ -21,8 +21,7 @@
 | 09-22 | `6dd4513a` | **流式翻译补 tool_use**（Claude Code 工具调用修复，v1.33.0） |
 | 09-23 | `fe8b16ae` | 登录页 + 注册页 UI 改版（玻璃拟态 / 眼睛切换 / 错误横幅） |
 | 09-23 | `5e8b25f5` | 修复注册页「注 册」按钮无反应（漏绑定 click） |
-| 09-23 | — | 邮箱验证码注册（Turnstile + 邮件 Worker）→ 随后按用户要求停用 |
-| 09-24 | `dda02f0d` | 超管级联删除用户（物理删除 5 张关联表） |
+| 09-24 | `dda02f0d` | 超管级联删除用户与关联记录 |
 | 09-24 | `5e270ae0` | 用户表「操作」列 sticky 钉右侧 |
 | 09-24 | `1aee4667` | 全站表格横向滚动 + 表头吸顶修复 |
 | 09-24 | `9a44f517` | 启动引导卡片美化（「正在加载…请稍候」） |
@@ -121,10 +120,7 @@
   `getSelfLogs()`（不是 `getLogs`）不再 SELECT 泄漏列、去掉 `LEFT JOIN accounts`；
   管理员侧 `getUsage()` 一行不动（排查靠它）。
 - **超管级联删除用户**（`dda02f0d`，09-24）：`DELETE /api/admin/users/:id` 从软删改物理删除，
-  `DB.batch` 级联删 api_keys / usage_logs / usage_billing_dedup / user_checkins /
-  邮箱验证码两张表；审计日志**保留不删**；删自己不区域 400、不存在 404、前端传 id 必校验。
-- **邮箱验证码注册**（09-23，后按用户要求停用）：Turnstile 双 Token + 验证码 + Resend 邮件
-  Worker；停用时删 `TURNSTILE_SECRET_KEY` 并 **必须重新 deploy 才会生效**（Cloudflare 行为）。
+  `DB.batch` 级联删 api_keys / usage_logs / usage_billing_dedup / user_checkins；审计日志**保留不删**；删自己返回 400、不存在 404、前端传 id 必校验。
 - 线上凭证安全红线：不读生产库凭证到本地拼接请求，一律走后台/Worker 自己的管理接口。
 
 ---
