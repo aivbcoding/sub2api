@@ -44,10 +44,18 @@ const fake = new Proxy(function () {}, {
   has: () => true,
 });
 
-function loadHelpers() {
+function loadHelpers(nowMs = Date.now()) {
+  // 固定时钟，专门验证「当前时间 0 点 → 现在」这组默认值。
+  const FixedDate = class extends Date {
+    constructor(...args) {
+      if (args.length === 0) super(nowMs);
+      else super(...args);
+    }
+    static now() { return nowMs; }
+  };
   const ctx = vm.createContext({
     console: { log() {}, warn() {}, error() {} },
-    Intl, Date, String, Number, Boolean, Array, Object, JSON, Math, Promise,
+    Intl, Date: FixedDate, String, Number, Boolean, Array, Object, JSON, Math, Promise,
     Error, RegExp, Map, Set, Symbol, URLSearchParams, Proxy,
     encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN,
     setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0,
@@ -55,7 +63,7 @@ function loadHelpers() {
     fetch: () => Promise.reject(new Error('test-stub: no network')),
   });
   vm.runInContext(
-    inline + '\n;globalThis.__T = { fmtTime, fmtTimeBj, parseDbTime };',
+    inline + '\n;globalThis.__T = { fmtTime, fmtTimeBj, parseDbTime, logFilterRange };',
     ctx,
     { filename: 'admin-ui-inline.js' },
   );
@@ -81,7 +89,7 @@ function eq(label, actual, expected) {
   }
 }
 
-function runSuite(title, { fmtTime, fmtTimeBj, parseDbTime }) {
+function runSuite(title, { fmtTime, fmtTimeBj, parseDbTime, logFilterRange }) {
   console.log(`\n== ${title} ==`);
 
   // 1) ISO 带 Z 的 UTC -> 北京 +8
@@ -130,17 +138,27 @@ function runSuite(title, { fmtTime, fmtTimeBj, parseDbTime }) {
   //     在非 UTC 环境下这里就会不等。
   eq('无后缀解析未被本地时区污染',
     parseDbTime('2026-09-20 14:30:00'), Date.parse('2026-09-20T14:30:00Z'));
+
+  // 12) 两个日志页的默认时间范围：北京时间当天 00:00:00 → 当前时刻（固定时钟 2026-12-09 09:47:16）
+  eq('日志默认开始 = 北京当天 00:00', logFilterRange({}).start, '2026-12-09T00:00');
+  eq('日志默认结束 = 当前北京时间(到秒)', logFilterRange({}).end, '2026-12-09T09:47:16');
+  eq('手动清空开始/结束保持空', logFilterRange({ start: '', end: '' }).start, '');
+  eq('手填时间原样保留',
+    logFilterRange({ start: '2026-12-01T08:00', end: '2026-12-02T09:00:01' }).end,
+    '2026-12-02T09:00:01');
 }
 
 // 同一套断言跑两个时区, 结果必须逐条一致 = 展示与浏览器时区无关
+// 固定时钟: 2026-12-09T01:47:16Z = 北京时间 09:47:16
+const FIXED_NOW = Date.parse('2026-12-09T01:47:16Z');
 process.env.TZ = 'Asia/Shanghai';
 trace = [];
-runSuite('TZ=Asia/Shanghai (东八区浏览器)', loadHelpers());
+runSuite('TZ=Asia/Shanghai (东八区浏览器)', loadHelpers(FIXED_NOW));
 const traceA = trace.slice();
 
 process.env.TZ = 'America/New_York';
 trace = [];
-runSuite('TZ=America/New_York (西五区浏览器)', loadHelpers());
+runSuite('TZ=America/New_York (西五区浏览器)', loadHelpers(FIXED_NOW));
 const traceB = trace.slice();
 
 console.log('\n== 时区无关性 ==');
@@ -151,10 +169,25 @@ eq('两种浏览器时区下逐条输出一致', JSON.stringify(traceB), JSON.st
 console.log('\n== 后端按天筛选 (admin-api.ts) ==');
 {
   const api = readFileSync(resolve(here, '../src/admin-api.ts'), 'utf8');
-  const m = /const dayExpr = `([^`]+)`/.exec(api);
-  const expr = m ? m[1] : '';
-  eq('dayExpr 存在', Boolean(m), true);
-  eq('dayExpr 已按 +8 小时切天', /date\([\s\S]*\+\s*8\s*hours/i.test(expr), true);
+  const expr = /function logTimeExpr\(col: string\): string \{\s*return `([^`]+)`/.exec(api)?.[1] ?? '';
+  eq('logTimeExpr 存在', Boolean(expr), true);
+  eq('日志时间比较按北京时间(切到秒)', /datetime\([\s\S]*\+\s*8\s*hours/i.test(expr), true);
+  eq('接口接受 datetime-local 的 YYYY-MM-DDTHH:MM[:SS]',
+    /YYYY-MM-DDTHH:MM\[:SS\]/.test(api), true);
+  eq('旧客户端纯日期仍是整天语义', /23:59:59/.test(api), true);
+}
+
+console.log('\n== 两个日志页的日期控件 ==');
+{
+  eq('/logs 使用 datetime-local',
+    inline.includes('id="lg-start" type="datetime-local"') &&
+    inline.includes('id="lg-end" type="datetime-local"'), true);
+  eq('管理日志(请求日志)使用 datetime-local',
+    inline.includes('id="f-start" type="datetime-local"') &&
+    inline.includes('id="f-end" type="datetime-local"'), true);
+  eq('两个页面都标注 UTC+8',
+    (inline.match(/开始日期 \(UTC\+8\)/g) || []).length >= 2 &&
+    (inline.match(/结束日期 \(UTC\+8\)/g) || []).length >= 2, true);
 }
 
 // ---- 5. 护栏: 前端脚本里不允许出现会被模板字面量吃掉的反斜杠写法 ----

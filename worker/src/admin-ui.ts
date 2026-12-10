@@ -432,7 +432,11 @@ const ADMIN_HTML = `<!DOCTYPE html>
     width: 3px; height: 17px; border-radius: 2px;
     background: linear-gradient(180deg, var(--accent), #22d3ee);
   }
-  .page-head .actions { display: flex; gap: 8px; }
+  .page-head .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  /* 运营看板顶栏的用户筛选下拉: 别让它被内容挤成一条缝 */
+  .page-head .actions select { min-width: 150px; max-width: 220px; }
+  /* 筛选器/提示/按钮都别被挤成竖排文字(窄屏 actions 会换行) */
+  .page-head .actions > span, .page-head .actions > button { white-space: nowrap; }
 
   /* 卡片 / 统计 */
   /* ⚠️ 必须用 auto-fit(不是 auto-fill): auto-fill 会按容器宽度造出多余空列,
@@ -512,6 +516,26 @@ const ADMIN_HTML = `<!DOCTYPE html>
   tbody tr:last-child td { border-bottom: none; }
   tbody tr:hover { background: #f8fafc; }
   td.wrap { white-space: normal; max-width: 320px; word-break: break-all; }
+
+  /* 使用日志: 左侧箭头 + 行下展开详情(替代详情弹窗) */
+  th.log-exp, td.log-exp { width: 34px; padding: 0 2px 0 10px; }
+  .log-arrow {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;
+    background: transparent; color: var(--muted); font-size: 15px;
+    line-height: 1; cursor: pointer; box-shadow: none;
+  }
+  .log-arrow:hover { background: #eef2f7; color: var(--accent); }
+  .log-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  tbody tr.log-row.is-open td { background: #f8fbff; }
+  tr.log-detail > td {
+    background: #fbfcfe; border-top: 1px dashed var(--border);
+    padding: 4px 14px 14px 44px; white-space: normal;
+  }
+  .log-detail-inner { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+  .log-kv { display: flex; align-items: flex-start; gap: 16px; line-height: 1.7; }
+  .log-k { flex: 0 0 92px; color: var(--muted); }
+  .log-v { color: var(--text); word-break: break-word; }
 
   /* 操作列右侧固定 —— 宽表(如用户管理 13 列)横向滚动时, 最右的「操作」列
      会被挤出视口, 删除/编辑按钮看不见。给 th/td 加 .ops-sticky 让它钉在右侧:
@@ -661,7 +685,8 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .filter-item > label { font-size: 11px; color: var(--muted); font-weight: 500; }
   .filter-item select, .filter-item input { width: auto; min-width: 130px; padding: 6px 9px; font-size: 12px; }
   .filter-item.wide input { min-width: 190px; }
-  .filter-item.date input { min-width: 140px; }
+  .filter-item.date input { min-width: 200px; }
+  .filters .form-row.date { min-width: 215px; }
   .filter-actions { display: flex; gap: 8px; margin-left: auto; align-items: flex-end; }
 
   /* 表格容器: 只横向滚动。纵向让表格随页面整体滚(配合 tab 固定)。
@@ -937,15 +962,15 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .form-row .hint { font-size: 11px; color: var(--muted); margin: 4px 0 0; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
-  /* ---- 概览页: 「用量概览」右侧并排一列「工具类」 ----
+  /* ---- 数据看板: 「用量概览」右侧并排一列「工具类」 ----
      左边是数据表(信息多, 占比大), 右边是工具入口(窄一点就够)。 */
   /* 两列等高: 工具类内容少, 让它的 panel 撑满整行高度(底部留白),
      否则右列会比左列矮一截, 看着像没对齐。
-     margin-bottom: 22px 是给下面的「历史使用情况」留的间隔 ——
+     顺序: 「模型数据分析」在上, 本行走下面 —— margin-top: 22px 就是与上面那块的间隔;
      .panel + .panel 那条规则只认**相邻兄弟**, 中间隔了 .ov-2col 这个 div, 不生效。 */
   .ov-2col {
     display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px;
-    align-items: stretch; margin-bottom: 22px;
+    align-items: stretch; margin-top: 22px;
   }
   @media (max-width: 980px) { .ov-2col { grid-template-columns: 1fr; } }
   /* .panel + .panel 的 margin-top:22px 会让右列(工具类)整列下移, 这里归零 */
@@ -961,6 +986,50 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .tool-links { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
   .tool-link { color: #2563eb; text-decoration: none; font-size: 12.5px; overflow-wrap: anywhere; }
   .tool-link:hover { text-decoration: underline; }
+
+  /* 用户看板的模型分析 —— 周围间距与页面其他 .panel 完全一致:
+     头部复用 .panel-title(padding 13px 17px + 底边框 + 渐变),
+     页签放进 .panel-body(padding 17px)内, 用 .page-tabs 自带的 margin-bottom:16px,
+     不再让标题/页签贴着面板边框。
+     🚨 页签窄屏**自动换行**(flex-wrap), 不用 overflow-x:auto —— 横向滚动条会在
+     右侧露出上下小箭头(老板 2026-12-09 反馈), 换行后任何宽度都干净。 */
+  .ov-analysis > .panel-title { margin: 0; }
+  .ov-analysis-tabs { margin: 0 0 16px; padding: 0; flex-wrap: wrap; overflow: visible; }
+  .ov-analysis-tabs .page-tab { flex: 0 0 auto; white-space: nowrap; }
+  .ov-analysis-tabs .page-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .ov-analysis-meta {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+    gap: 4px 12px; margin-bottom: 12px; color: var(--muted); font-size: 12px;
+  }
+  .ov-analysis-meta b { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .ov-chart-scroll { overflow-x: auto; }
+  .ov-chart { display: block; width: 100%; max-height: 310px; }
+  .ov-chart text { fill: var(--muted); font-size: 12px; }
+  .ov-chart line { stroke: var(--border); }
+  .ov-chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin: 8px 0 0; }
+  .ov-chart-legend li { display: flex; align-items: baseline; gap: 6px; max-width: 100%; font-size: 12px; }
+  .ov-model-label { overflow-wrap: anywhere; min-width: 0; }
+  .ov-chart-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+  .ov-chart-empty { display: grid; place-items: center; min-height: 205px; background: var(--bg); border-radius: var(--radius); }
+  .ov-distribution { display: grid; grid-template-columns: minmax(140px, .6fr) minmax(0, 1fr); align-items: center; gap: 20px; }
+  .ov-donut { display: block; width: min(100%, 218px); margin: 0 auto; }
+  .ov-donut-value { fill: var(--text); font-weight: 700; font-size: 16px; }
+  .ov-donut-caption { fill: var(--muted); font-size: 10px; }
+  .ov-breakdown { list-style: none; min-width: 0; }
+  .ov-breakdown li {
+    display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: baseline;
+    gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12px;
+  }
+  .ov-breakdown li:last-child { border-bottom: 0; }
+  .ov-breakdown .muted { text-align: right; min-width: 44px; }
+  .ov-rank .ov-model-label { white-space: normal; min-width: 88px; }
+  .ov-rank-bar { width: 32%; min-width: 65px; }
+  @media (max-width: 600px) {
+    .ov-analysis-tabs .page-tab { padding-inline: 10px; }
+    .ov-distribution { grid-template-columns: 1fr; gap: 10px; }
+    .ov-donut { width: 170px; }
+    .ov-rank th, .ov-rank td { padding: 9px 8px; }
+  }
 
   /* ---- 弹窗里的表单分区 ----
      长表单(角色权限)平铺一堆 .form-row 很难读, 用分段标题 + 分隔线切成几块。 */
@@ -1225,13 +1294,13 @@ const ADMIN_HTML = `<!DOCTYPE html>
   <div class="layout">
     <aside class="sidebar">
       <div class="nav-group">我的</div>
-      <button class="nav-item active" data-page="overview">概览</button>
+      <button class="nav-item active" data-page="overview">数据看板</button>
       <button class="nav-item" data-page="mykeys">API秘钥</button>
       <button class="nav-item" data-page="logs">使用日志</button>
       <button class="nav-item" data-page="profile">个人资料</button>
       <div class="nav-group">管理</div>
       <button class="nav-item" data-page="dashboard">总览</button>
-      <button class="nav-item" data-page="board">数据看板</button>
+      <button class="nav-item" data-page="board">运营看板</button>
       <button class="nav-item" data-page="keys">API Key</button>
       <button class="nav-item" data-page="accounts">上游账号</button>
       <button class="nav-item" data-page="groups">分组</button>
@@ -1373,6 +1442,16 @@ function fmtTime(s) {
   const p = {};
   for (const part of bjTimeFmt.formatToParts(t)) if (part.type !== 'literal') p[part.type] = part.value;
   return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute + ':' + p.second;
+}
+
+/** 日志筛选用北京时间: null 随当前时间更新, 空串表示手动清除了这一侧。 */
+function logFilterRange(filters) {
+  const now = fmtTime(new Date().toISOString()).replace(' ', 'T');
+  return {
+    start: filters.start ?? (now.slice(0, 10) + 'T00:00'),
+    // datetime-local 会省略为 00 的秒数；这里也用同样的格式，便于比较输入是否被修改。
+    end: filters.end ?? (now.endsWith(':00') ? now.slice(0, 16) : now),
+  };
 }
 
 /** 北京时间 + 时区标注, 用于 title 悬浮提示 */
@@ -1871,7 +1950,7 @@ async function doLogin() {
 const PAGES = {};
 const ADMIN_BASE = '';
 const PAGE_TITLES = {
-  overview: '概览', dashboard: '总览', board: '数据看板', mykeys: 'API秘钥',
+  overview: '数据看板', dashboard: '总览', board: '运营看板', mykeys: 'API秘钥',
   keys: 'API Key', accounts: '上游账号',
   groups: '分组', users: '用户',
   models: '模型管理', logs: '使用日志', usage: '请求日志', audit: '操作审计',
@@ -3746,8 +3825,8 @@ function delRole(id) {
   });
 }
 
-// ======================= 概览 =======================
-// 面向**所有登录用户**的首页: 额度 / 公告 / 近 24h 消耗 / 历史使用 / 请求计数。
+// ======================= 数据看板（原概览） =======================
+// 面向所有登录用户：保留账户摘要、公告、近 24h 用量和工具，底部按请求模型分析。
 // 管理员看到的是全站数据, 业务用户看到的是自己那份 —— 由后端按会话裁定。
 PAGES.overview = async () => {
   const tok = navTok();
@@ -3758,7 +3837,7 @@ PAGES.overview = async () => {
 };
 
 function overviewRender(d) {
-  const me = d.me || {}, c = d.counts || {}, h = d.last24h || {}, hist = d.history || [];
+  const me = d.me || {}, c = d.counts || {}, h = d.last24h || {};
   const scopeTip = d.scope === 'all' ? '全站数据' : '你个人的数据';
 
   const cards =
@@ -3790,24 +3869,6 @@ function overviewRender(d) {
         row2('输出 Tokens', fmtNum(h.output_tokens)) +
         row2('消耗金额', fmtMoney(h.cost)) +
       '</tbody></table></div>' +
-    '</div>';
-
-  // 历史使用: 用纯 CSS 柱状图(不引外部库) —— 高度按最大值等比缩放
-  const maxCost = Math.max.apply(null, [0.000001].concat(hist.map((x) => Number(x.cost) || 0)));
-  const bars = hist.length
-    ? hist.map((x) => {
-        const pct = Math.max(2, Math.round((Number(x.cost) || 0) / maxCost * 100));
-        return '<div class="bar" title="' + esc(x.day) + ' · ' + fmtMoney(x.cost) +
-          ' · ' + fmtNum(x.requests) + ' 次">' +
-          '<i style="height:' + pct + '%"></i><span>' + esc(String(x.day || '').slice(5)) + '</span></div>';
-      }).join('')
-    : '<div class="empty" style="padding:20px">最近 30 天没有调用记录</div>';
-
-  const historyPanel =
-    '<div class="panel"><div class="panel-title">历史使用情况 · 近 30 天</div>' +
-      '<div class="panel-body"><div class="bars">' + bars + '</div>' +
-      '<p class="hint">柱子高度 = 当天消耗金额, 悬停可看日期与请求数。' +
-        '按北京时间切天。</p></div>' +
     '</div>';
 
   // ---- 工具类: 与「用量概览」并排一列 ----
@@ -3848,31 +3909,222 @@ function overviewRender(d) {
     '</div>';
 
   $('#main').innerHTML =
-    '<div class="page-head"><h2>概览</h2><div class="actions">' +
+    '<div class="page-head"><h2>数据看板</h2><div class="actions">' +
       '<span class="muted" style="align-self:center">' + esc(scopeTip) + '</span>' +
       '<button class="btn" id="btn-refresh">刷新</button></div></div>' +
     cards + annPanel +
-    '<div class="ov-2col">' + h24 + toolPanel + '</div>' +
-    historyPanel;
+    overviewAnalysisHTML(d.model_analysis) +
+    '<div class="ov-2col">' + h24 + toolPanel + '</div>';
 
-  $('#btn-refresh').addEventListener('click', () => PAGES.overview());
+  $('#btn-refresh').addEventListener('click', () => navigate('overview'));
+  bindOverviewAnalysis(d.model_analysis);
 }
 
-// ======================= 数据看板 =======================
-// 模型调用分析 / token 总数 / 消耗分布(模型·平台·按天·Key)。
+const OVERVIEW_TABS = [
+  ['cost', '消耗分布', '模型消耗分布'],
+  ['trend', '消耗趋势', '模型消耗趋势'],
+  ['share', '调用次数分布', '模型调用次数占比'],
+  ['rank', '调用次数排行', '模型调用次数排行'],
+];
+const OV_COLORS = ['#2563eb', '#0e9f8e', '#8b5cf6', '#ea8a17', '#d64f83', '#0891b2', '#65a30d'];
+const overviewModelLabel = (name) => name === null ? '其他模型' : (name || '未记录模型');
+const overviewModelColor = (name, i) => name === null ? '#94a3b8' : OV_COLORS[i % OV_COLORS.length];
+const overviewCost = (amount) => amount > 0 && amount < 0.0001
+  ? '$' + amount.toFixed(8).replace(/0+$/, '') : fmtMoney(amount);
+
+function overviewAnalysisHTML(source) {
+  return '<section class="panel ov-analysis" aria-labelledby="ov-analysis-title">' +
+    '<h3 class="panel-title" id="ov-analysis-title">模型数据分析</h3>' +
+    '<div class="panel-body">' +
+      '<div class="page-tabs ov-analysis-tabs" role="tablist" aria-labelledby="ov-analysis-title">' +
+      OVERVIEW_TABS.map(([id, name], i) => '<button type="button" class="page-tab' + (i === 0 ? ' active' : '') +
+        '" id="ov-tab-' + id + '" data-ov-tab="' + id + '" role="tab" aria-controls="ov-analysis-panel" aria-selected="' +
+        (i === 0) + '" tabindex="' + (i === 0 ? 0 : -1) + '">' + name + '</button>').join('') + '</div>' +
+      '<div id="ov-analysis-panel" role="tabpanel" aria-labelledby="ov-tab-cost" tabindex="0">' +
+        overviewAnalysisView(source, 'cost') + '</div>' +
+    '</div></section>';
+}
+
+function bindOverviewAnalysis(source) {
+  const panel = $('#ov-analysis-panel');
+  const tabs = Array.from(document.querySelectorAll('[data-ov-tab]'));
+  function select(i, focus) {
+    tabs.forEach((tab, j) => {
+      tab.classList.toggle('active', i === j);
+      tab.setAttribute('aria-selected', String(i === j));
+      tab.tabIndex = i === j ? 0 : -1;
+    });
+    const tab = tabs[i];
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.innerHTML = overviewAnalysisView(source, tab.dataset.ovTab);
+    if (focus) tab.focus();
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => select(i, false));
+    tab.addEventListener('keydown', (e) => {
+      const n = tabs.length;
+      const next = { ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 }[e.key];
+      if (!Number.isInteger(next)) return;
+      e.preventDefault();
+      select(next, true);
+    });
+  });
+}
+
+// 同一份聚合在本地切换维度，金额和次数的长尾都并入「其他模型」。
+function overviewSeries(source, metric, limit) {
+  const days = [];
+  const start = Date.parse(source.start_day + 'T00:00:00Z');
+  const end = Date.parse(source.end_day + 'T00:00:00Z');
+  for (let t = start; t <= end && days.length < 30; t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+  const dayIndex = new Map(days.map((d, i) => [d, i]));
+  const grouped = new Map();
+  for (const row of source.by_day_model || []) {
+    const day = dayIndex.get(row.day), value = Number(row[metric]);
+    if (day === undefined || !Number.isFinite(value) || value <= 0) continue;
+    const s = grouped.get(row.model) || { name: row.model, sum: 0, values: days.map(() => 0) };
+    s.sum += value;
+    s.values[day] += value;
+    grouped.set(row.model, s);
+  }
+  const all = Array.from(grouped.values());
+  const sorted = all.filter((s) => s.name !== null).sort((a, b) => b.sum - a.sum || a.name.localeCompare(b.name));
+  const unknown = grouped.get(null) || null;
+  const series = sorted.slice(0, limit);
+  // 超出展示上限的部分 + 未记录模型统一并成「其他模型」, 保证图形合计与总计对得上。
+  const tail = sorted.slice(limit).concat(unknown ? [unknown] : []);
+  if (tail.length) {
+    series.push({ name: null, sum: tail.reduce((sum, s) => sum + s.sum, 0),
+      values: days.map((_, i) => tail.reduce((sum, s) => sum + s.values[i], 0)) });
+  }
+  return { days, series, total: all.reduce((sum, s) => sum + s.sum, 0) };
+}
+
+// 坐标轴用紧凑金额: 整数不带小数点, 小额保留有效位。4 位小数会把轴挤成一行数字。
+function overviewAxisCost(v) {
+  const n = Math.abs(Number(v) || 0);
+  if (!n) return '$0';
+  if (n >= 1) return '$' + Number(n.toFixed(2)).toLocaleString('en-US');
+  if (n >= 0.01) return '$' + n.toFixed(2);
+  return '$' + n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function overviewAnalysisView(input, id) {
+  const source = input || {};
+  const tab = OVERVIEW_TABS.find((t) => t[0] === id) || OVERVIEW_TABS[0];
+  const isCost = tab[0] === 'cost';
+  const fmt = isCost ? overviewCost : fmtNum;
+  const chart = overviewSeries(source, isCost ? 'cost' : 'requests', tab[0] === 'rank' ? 20 : 7);
+  const note = tab[0] === 'trend' ? '每日调用次数 · ' : (tab[0] === 'rank' ? '按调用次数 · Top 20 · ' : '');
+  let plot = '<div class="empty ov-chart-empty">' + (isCost ? '近 30 天暂无消耗记录' : '近 30 天暂无调用记录') + '</div>';
+  if (chart.series.length) {
+    if (tab[0] === 'share') plot = overviewShareChart(chart);
+    else plot = overviewPlot(chart, tab[0], tab[2], fmt, isCost ? overviewAxisCost : fmtNum);
+  }
+  return '<div class="ov-analysis-meta"><h4>' + tab[2] + '</h4><span>' + note + '近 30 天 · 北京时间</span>' +
+    '<b>总计：' + (isCost ? fmtMoney2(chart.total) : fmtNum(chart.total) + ' 次') + '</b></div>' + plot;
+}
+
+function overviewPlot(chart, kind, label, fmt, axisFmt) {
+  const { days, series } = chart;
+  const rank = kind === 'rank', stack = kind === 'cost';
+  const width = rank ? Math.max(870, series.length * 78 + 96) : 870;
+  const left = 88, right = width - 14, top = 12, bottom = 212;
+  const slots = rank ? series.length : days.length;
+  const gap = (right - left) / slots;
+  const x = (i) => left + (i + 0.5) * gap;
+  const peak = stack ? Math.max(...days.map((_, i) => series.reduce((sum, s) => sum + s.values[i], 0)))
+    : Math.max(...series.map((s) => rank ? s.sum : Math.max(...s.values)));
+  const raw = peak / 5, base = 10 ** Math.floor(Math.log10(raw));
+  const unit = Math.max(stack ? 0.00000001 : 1, ([1, 2, 2.5, 5, 10].find((n) => n * base >= raw) || 10) * base);
+  const ticks = Math.ceil(peak / unit);
+  const y = (v) => bottom - v / (ticks * unit) * (bottom - top);
+  const grid = Array.from({ length: ticks + 1 }, (_, i) => '<line x1="' + left + '" x2="' + right + '" y1="' + y(i * unit) +
+    '" y2="' + y(i * unit) + '"/><text x="' + (left - 8) + '" y="' + (y(i * unit) + 4) +
+    '" text-anchor="end">' + axisFmt(i * unit) + '</text>').join('');
+  const rect = (i, lo, hi, color, title) => {
+    const w = Math.min(gap * 0.63, 54);
+    return '<rect x="' + (x(i) - w / 2) + '" y="' + y(hi) + '" width="' + w + '" height="' + (y(lo) - y(hi)) +
+      '" fill="' + color + '"><title>' + esc(title) + '</title></rect>';
+  };
+  let marks;
+  if (rank) {
+    marks = series.map((s, i) => rect(i, 0, s.sum, overviewModelColor(s.name, i), overviewModelLabel(s.name) + ' · ' + fmtNum(s.sum) + ' 次')).join('');
+  } else if (stack) {
+    marks = days.map((day, i) => {
+      let value = 0;
+      return series.map((s, j) => {
+        const v = s.values[i];
+        if (!v) return '';
+        const lo = value;
+        value += v;
+        return rect(i, lo, value, overviewModelColor(s.name, j), day + ' · ' + overviewModelLabel(s.name) + ' · ' + fmt(v));
+      }).join('');
+    }).join('');
+  } else {
+    marks = series.map((s, i) => {
+      const color = overviewModelColor(s.name, i);
+      return '<polyline fill="none" stroke="' + color + '" stroke-width="2.3" stroke-linejoin="round" points="' +
+        s.values.map((v, j) => x(j) + ',' + y(v)).join(' ') + '"/>' + s.values.map((v, j) => !v ? '' :
+        '<circle cx="' + x(j) + '" cy="' + y(v) + '" r="3.2" fill="' + color + '"><title>' +
+        esc(days[j] + ' · ' + overviewModelLabel(s.name) + ' · ' + fmtNum(v) + ' 次') + '</title></circle>').join('');
+    }).join('');
+  }
+  // 日期标签: 9 天以内全显示, 更长按间隔抽样; 最后一个点始终有标签(相邻时让位)。
+  const step = slots <= 12 ? 1 : Math.ceil(slots / 8);
+  const labels = (rank ? series.map((s) => overviewModelLabel(s.name)) : days.map((d) => d.slice(5))).map((value, i) => {
+    if (!rank && i !== slots - 1 && (i % step !== 0 || slots - 1 - i < step)) return '';
+    const short = rank && value.length > 11 ? value.slice(0, 10) + '…' : value;
+    return '<text x="' + x(i) + '" y="235" text-anchor="middle"><title>' + esc(value) + '</title>' + esc(short) + '</text>';
+  }).join('');
+  const legend = rank ? '' : '<ul class="ov-chart-legend" aria-label="模型图例">' + series.map((s, i) =>
+    '<li>' + overviewDot(s.name, i) + '<span class="ov-model-label">' + esc(overviewModelLabel(s.name)) + '</span></li>').join('') + '</ul>';
+  return '<div class="ov-chart-scroll"><svg class="ov-chart" style="min-width:' + (rank ? Math.max(520, width - 260) : 380) +
+    'px" viewBox="0 0 ' + width + ' 245" role="img" aria-label="' + label + '">' + grid + marks + labels + '</svg></div>' + legend;
+}
+
+function overviewDot(name, i) {
+  return '<i class="ov-chart-dot" aria-hidden="true" style="background:' + overviewModelColor(name, i) + '"></i>';
+}
+
+function overviewShareChart({ series, total }) {
+  let offset = 0;
+  const rings = series.map((s, i) => {
+    const pct = s.sum / total * 100;
+    const arc = '<circle cx="100" cy="100" r="75" pathLength="100" transform="rotate(-90 100 100)" stroke="' +
+      overviewModelColor(s.name, i) + '" stroke-dasharray="' + pct + ' 100" stroke-dashoffset="' + (-offset) +
+      '"><title>' + esc(overviewModelLabel(s.name) + ' · ' + fmtNum(s.sum) + ' 次') + '</title></circle>';
+    offset += pct;
+    return arc;
+  }).join('');
+  return '<div class="ov-distribution"><svg class="ov-donut" viewBox="0 0 200 200" role="img" aria-label="模型调用次数占比">' +
+    '<g fill="none" stroke-width="26"><circle cx="100" cy="100" r="75" stroke="var(--border)"/>' + rings + '</g>' +
+    '<text class="ov-donut-value" x="100" y="100" text-anchor="middle">' + fmtNum(total) + '</text>' +
+    '<text class="ov-donut-caption" x="100" y="117" text-anchor="middle">总调用次数</text></svg>' +
+    '<ul class="ov-breakdown">' + series.map((s, i) => '<li>' + overviewDot(s.name, i) +
+      '<span class="ov-model-label">' + esc(overviewModelLabel(s.name)) + '</span><b>' + fmtNum(s.sum) +
+      '</b><span class="muted">' + (s.sum / total * 100).toFixed(1) + '%</span></li>').join('') + '</ul></div>';
+}
+
+// ======================= 运营看板 =======================
+// 全站数据: 模型调用分析 / token 总数 / 消耗分布(模型·平台·按天·Key)。
+// 管理员可按用户筛选; 折线图看请求/消耗趋势, 饼图看平台/模型占比。
 // ⚠️ 权限: 该菜单**默认只给 admin**; 即便被授予自定义角色, 后端也会强制
-// 只看该用户自己的数据(scope='self'), 不会泄露全站。
+// 只看该用户自己的数据(scope='self'), 并忽略传入的 user_id。
+let boardUserId = ''; // 当前筛选的用户 id, '' = 全部用户
 PAGES.board = async () => {
   const tok = navTok();
   $('#main').innerHTML = loadingHTML();
-  const d = await api('/board');
+  const d = await api('/board' + (boardUserId ? '?user_id=' + encodeURIComponent(boardUserId) : ''));
   if (gone(tok)) return;
   boardRender(d);
 };
 
 function boardRender(d) {
   const t = d.totals || {};
-  const scopeTip = d.scope === 'all' ? '全站数据' : '你个人的数据';
+  const scopeTip = d.can_filter
+    ? (d.selected_user_label ? '当前筛选：' + d.selected_user_label : '全站数据')
+    : '你个人的数据';
 
   const cards =
     '<div class="cards">' +
@@ -3928,11 +4180,37 @@ function boardRender(d) {
         '<td style="width:26%">' + miniBar((Number(m.requests) || 0) / maxModel) + '</td></tr>').join('')
     : '<tr><td colspan="5" class="empty">还没有模型调用记录</td></tr>';
 
+  // ---- 用户筛选: 仅管理员可切换(后端 can_filter)。选完立即重拉整页数据。 ----
+  let userFilter = '';
+  if (d.can_filter) {
+    const opts = ['<option value="">全部用户</option>'].concat((d.users || []).map((u) =>
+      '<option value="' + esc(u.id) + '"' + (String(u.id) === String(d.selected_user_id || '') ? ' selected' : '') + '>' +
+      esc(u.label) + '</option>')).join('');
+    userFilter = '<select id="bd-user" aria-label="按用户筛选">' + opts + '</select>';
+  }
+
+  // ---- 折线图: 请求数 + 消耗金额按天趋势(近 14 天) ----
+  const lineChart = boardLineChart(byDay);
+  // ---- 饼图: 平台消耗占比 / 模型调用次数占比 ----
+  const platPie = boardPieChart(platforms.map((p) => ({ label: p.platform, value: Number(p.cost) || 0 })), '消耗');
+  const modelPie = boardPieChart(models.map((m) => ({ label: m.model, value: Number(m.requests) || 0 })), '调用');
+
   $('#main').innerHTML =
-    '<div class="page-head"><h2>数据看板</h2><div class="actions">' +
+    '<div class="page-head"><h2>运营看板</h2><div class="actions">' +
+      userFilter +
       '<span class="muted" style="align-self:center">' + esc(scopeTip) + '</span>' +
       '<button class="btn" id="btn-refresh">刷新</button></div></div>' +
     cards +
+
+    '<div class="panel"><div class="panel-title">请求与消耗趋势 · 近 14 天</div>' +
+      '<div class="panel-body">' + lineChart + '</div></div>' +
+
+    '<div class="ov-2col">' +
+      '<div class="panel"><div class="panel-title">消耗占比 · 按上游平台</div>' +
+        '<div class="panel-body">' + platPie + '</div></div>' +
+      '<div class="panel"><div class="panel-title">调用占比 · 按模型</div>' +
+        '<div class="panel-body">' + modelPie + '</div></div>' +
+    '</div>' +
 
     '<div class="panel"><div class="panel-title">消耗分布 · 近 14 天</div>' +
       '<div class="panel-body"><div class="bars">' + dayBars + '</div></div></div>' +
@@ -3952,7 +4230,85 @@ function boardRender(d) {
         '<th>Key</th><th>请求数</th><th>消耗</th><th>占比</th>' +
       '</tr></thead><tbody>' + keyRows + '</tbody></table></div></div>';
 
+  const sel = $('#bd-user');
+  if (sel) sel.addEventListener('change', () => {
+    boardUserId = sel.value;
+    PAGES.board();
+  });
   $('#btn-refresh').addEventListener('click', () => PAGES.board());
+}
+
+/* 运营看板专用图表 —— 纯手写 SVG, 不用外部库(CSP 不变)。
+   与「数据看板」的 overviewPlot/overviewShareChart 分开: 那边绑了模型语义,
+   这边是通用的「按天折线」和「占比饼图」, 顺序稳定、空数据不抛异常。 */
+function boardLineChart(rows) {
+  const data = (rows || []).map((r) => ({
+    day: String(r.day || ''),
+    requests: Number(r.requests) || 0,
+    cost: Number(r.cost) || 0,
+  }));
+  if (!data.length) return '<div class="ov-chart-empty">最近 14 天没有调用记录</div>';
+  const width = 880, left = 66, right = width - 16, top = 14, bottom = 196;
+  const n = data.length;
+  const x = (i) => left + (n === 1 ? (right - left) / 2 : i * (right - left) / (n - 1));
+  // 两条线量纲不同(次数 vs 金额), 各自归一化到同一个 0..1 高度, 用图例+悬停提示读真值。
+  const maxReq = Math.max.apply(null, [1].concat(data.map((d) => d.requests)));
+  const maxCost = Math.max.apply(null, [0.000001].concat(data.map((d) => d.cost)));
+  const y = (v) => bottom - v * (bottom - top);
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((f) =>
+    '<line x1="' + left + '" x2="' + right + '" y1="' + y(f) + '" y2="' + y(f) + '"/>').join('');
+  const line = (key, max, color) => {
+    const pts = data.map((d, i) => x(i) + ',' + y(d[key] / max)).join(' ');
+    return '<polyline fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linejoin="round" points="' + pts + '"/>' +
+      data.map((d, i) => {
+        const tip = d.day + ' · ' + (key === 'requests' ? fmtNum(d.requests) + ' 次' : fmtMoney(d.cost));
+        return '<circle cx="' + x(i) + '" cy="' + y(d[key] / max) + '" r="3" fill="' + color + '"><title>' + esc(tip) + '</title></circle>';
+      }).join('');
+  };
+  const step = n <= 12 ? 1 : Math.ceil(n / 8);
+  const labels = data.map((d, i) => {
+    if (i !== n - 1 && (i % step !== 0 || n - 1 - i < step)) return '';
+    return '<text x="' + x(i) + '" y="' + (bottom + 20) + '" text-anchor="middle">' + esc(d.day.slice(5)) + '</text>';
+  }).join('');
+  const legend = '<ul class="ov-chart-legend" aria-label="趋势图例">' +
+    '<li><i class="ov-chart-dot" style="background:#2563eb"></i>请求数</li>' +
+    '<li><i class="ov-chart-dot" style="background:#0e9f8e"></i>消耗金额</li></ul>';
+  return '<div class="ov-chart-scroll"><svg class="ov-chart" viewBox="0 0 ' + width + ' 226" role="img" aria-label="请求与消耗按天趋势">' +
+    grid + line('requests', maxReq, '#2563eb') + line('cost', maxCost, '#0e9f8e') + labels + '</svg></div>' + legend;
+}
+
+/* 占比饼图(环形): items=[{label,value}], unit 只用于标题里的单位说明。
+   值可以是金额(已 fromMicro)或次数; 按 value 占比, 只显示前 8 项, 其余并"其他"。 */
+function boardPieChart(items, unit) {
+  const all = (items || []).map((it) => ({ label: String(it.label || '(空)'), value: Math.max(0, Number(it.value) || 0) }))
+    .filter((it) => it.value > 0).sort((a, b) => b.value - a.value);
+  const total = all.reduce((s, it) => s + it.value, 0);
+  if (!total) return '<div class="ov-chart-empty">暂无数据</div>';
+  const top = all.slice(0, 8);
+  if (all.length > 8) {
+    top.push({ label: '其他', value: all.slice(8).reduce((s, it) => s + it.value, 0) });
+  }
+  let offset = 0;
+  const rings = top.map((it, i) => {
+    const pct = it.value / total * 100;
+    const color = OV_COLORS[i % OV_COLORS.length];
+    const arc = '<circle cx="100" cy="100" r="75" pathLength="100" transform="rotate(-90 100 100)" stroke="' + color +
+      '" stroke-dasharray="' + pct + ' 100" stroke-dashoffset="' + (-offset) + '"><title>' +
+      esc(it.label + ' · ' + (unit === '消耗' ? overviewCost(it.value) : fmtNum(it.value)) + ' · ' + pct.toFixed(1) + '%') +
+      '</title></circle>';
+    offset += pct;
+    return arc;
+  }).join('');
+  const center = '<text class="ov-donut-value" x="100" y="100" text-anchor="middle">' + top.length + '</text>' +
+    '<text class="ov-donut-caption" x="100" y="117" text-anchor="middle">' + esc(unit) + '项</text>';
+  const breakdown = '<ul class="ov-breakdown">' + top.map((it, i) =>
+    '<li><i class="ov-chart-dot" style="background:' + OV_COLORS[i % OV_COLORS.length] + '"></i>' +
+    '<span class="ov-model-label">' + esc(it.label) + '</span><b>' +
+    esc(unit === '消耗' ? overviewCost(it.value) : fmtNum(it.value)) + '</b><span class="muted">' +
+    (it.value / total * 100).toFixed(1) + '%</span></li>').join('') + '</ul>';
+  return '<div class="ov-distribution"><svg class="ov-donut" viewBox="0 0 200 200" role="img" aria-label="' +
+    esc(unit) + '占比">' + '<g fill="none" stroke-width="26"><circle cx="100" cy="100" r="75" stroke="var(--border)"/>' +
+    rings + '</g>' + center + '</svg>' + breakdown + '</div>';
 }
 
 /** 统计卡片 / 两列表格行 / 横向占比条 —— 几个页面共用的小拼装件。
@@ -4008,30 +4364,32 @@ function miniBar(ratio) {
 // ======================= 使用日志 =======================
 // 面向业务用户: **固定只看自己的调用记录**(后端按会话过滤, 没有"选用户"的入口)。
 // 列: 时间 / 令牌 / 模型 / 流 / Tokens / 费用 / 耗时 / 详情
-const logsState = { page: 1, pageSize: 50, total: 0, model: '', status: '', start: '', end: '' };
+const logsState = { page: 1, pageSize: 50, total: 0, model: '', status: '', start: null, end: null };
 PAGES.logs = async () => {
   const tok = navTok();
+  const range = logFilterRange(logsState);
   $('#main').innerHTML = loadingHTML();
-  const d = await logsFetch();
+  const d = await logsFetch(range);
   // 守卫必须在**本函数内**、await 之后: 翻页时快速连点会让旧响应后到,
   // 不加这道就会把新页的内容盖掉(串页 bug 的老毛病)。
   if (gone(tok)) return;
   logsState.total = d.total || 0;
-  logsRender(d);
+  logsRender(d, range);
 };
 
 /** 按当前筛选/分页取数 —— 只负责请求, 渲染交给调用方(它才持有导航令牌) */
-async function logsFetch() {
+async function logsFetch(range) {
   const qs = '?limit=' + logsState.pageSize + '&offset=' + ((logsState.page - 1) * logsState.pageSize) +
     (logsState.model ? '&model=' + encodeURIComponent(logsState.model) : '') +
     (logsState.status ? '&status=' + logsState.status : '') +
-    // 日期按北京时间传 YYYY-MM-DD, 后端用 date(created_at,'+8 hours') 比较
-    (logsState.start ? '&start=' + encodeURIComponent(logsState.start) : '') +
-    (logsState.end ? '&end=' + encodeURIComponent(logsState.end) : '');
+    (range.start ? '&start=' + encodeURIComponent(range.start) : '') +
+    (range.end ? '&end=' + encodeURIComponent(range.end) : '');
   return api('/logs' + qs);
 }
 
-function logsRender(d) {
+function logsRender(d, range) {
+  // 老调用方（单测）可能没带 range：退回状态里的手填值，别让渲染直接崩。
+  if (!range) range = { start: String(logsState.start || ''), end: String(logsState.end || '') };
   const logs = d.logs || [];
   const s = d.summary || {};
   const pageSize = logsState.pageSize;
@@ -4044,42 +4402,38 @@ function logsRender(d) {
       (logsState.model === m.model ? ' selected' : '') + '>' + esc(m.model) +
       ' (' + fmtNum(m.count) + ')</option>')).join('');
 
-  const rows = logs.length ? logs.map((l) =>
+  const rows = logs.length ? logs.map((l) => {
     // 额度变动行(管理员调整额度, 见 getSelfLogs 的 UNION 分支):
     // 老板需求 —— 记录本身要能看到「管理员将用户额度增加到 X 额度」。
-    l.credit_kind === 'admin'
-      ? (() => {
-          const up = Number(l.credit) >= 0;
-          const amount = (up ? '+' : '−') + fmtMoney(Math.abs(Number(l.credit) || 0));
-          const color = up ? '#2563eb' : '#dc2626';
-          const desc = '管理员将用户额度' + (up ? '增加到 ' : '减少到 ') +
-            fmtMoney(l.balance_after) + ' 额度';
-          return '<tr>' +
-            '<td class="muted">' + fmtTime(l.created_at) + '</td>' +
-            '<td class="muted">-</td>' +
-            '<td><span class="tag warn">额度调整</span>' +
-              '<br><span class="muted" style="font-size:11px">' + esc(desc) + '</span></td>' +
-            '<td class="muted">-</td>' +
-            '<td class="muted">-</td>' +
-            '<td style="color:' + color + ';font-weight:600">' + amount + '</td>' +
-            '<td class="muted">-</td>' +
-            '<td><button class="btn sm" data-log-detail="' + l.id + '">详情</button></td>' +
-          '</tr>';
-        })()
-      : l.checkin
-      // 签到行(后端从 user_checkins 合成, 见 getSelfLogs): 模型/令牌/Tokens/耗时
-      // 全空(老板需求「其他字段为空」), 费用列改成蓝色的「+额度」。
-      ? '<tr>' +
-          '<td class="muted">' + fmtTime(l.created_at) + '</td>' +
-          '<td class="muted">-</td>' +
-          '<td><span class="tag ok">每日签到</span></td>' +
-          '<td class="muted">-</td>' +
-          '<td class="muted">-</td>' +
-          '<td style="color:#2563eb;font-weight:600">+' + fmtMoney(l.credit) + '</td>' +
-          '<td class="muted">-</td>' +
-          '<td><button class="btn sm" data-log-detail="' + l.id + '">详情</button></td>' +
-        '</tr>'
-      : '<tr>' +
+    if (l.credit_kind === 'admin') {
+      const up = Number(l.credit) >= 0;
+      const amount = (up ? '+' : '−') + fmtMoney(Math.abs(Number(l.credit) || 0));
+      const color = up ? '#2563eb' : '#dc2626';
+      const desc = '管理员将用户额度' + (up ? '增加到 ' : '减少到 ') +
+        fmtMoney(l.balance_after) + ' 额度';
+      return logRow(l,
+        '<td class="muted">' + fmtTime(l.created_at) + '</td>' +
+        '<td class="muted">-</td>' +
+        '<td><span class="tag warn">额度调整</span>' +
+          '<br><span class="muted" style="font-size:11px">' + esc(desc) + '</span></td>' +
+        '<td class="muted">-</td>' +
+        '<td class="muted">-</td>' +
+        '<td style="color:' + color + ';font-weight:600">' + amount + '</td>' +
+        '<td class="muted">-</td>');
+    }
+    // 签到行(后端从 user_checkins 合成, 见 getSelfLogs): 模型/令牌/Tokens/耗时
+    // 全空(老板需求「其他字段为空」), 费用列改成蓝色的「+额度」。
+    if (l.checkin) {
+      return logRow(l,
+        '<td class="muted">' + fmtTime(l.created_at) + '</td>' +
+        '<td class="muted">-</td>' +
+        '<td><span class="tag ok">每日签到</span></td>' +
+        '<td class="muted">-</td>' +
+        '<td class="muted">-</td>' +
+        '<td style="color:#2563eb;font-weight:600">+' + fmtMoney(l.credit) + '</td>' +
+        '<td class="muted">-</td>');
+    }
+    return logRow(l,
       '<td class="muted">' + fmtTime(l.created_at) + '</td>' +
       '<td class="mono">' + esc(l.key_name || '-') +
         (l.key_value ? '<br><span class="muted" style="font-size:11px">' + esc(l.key_value) + '</span>' : '') + '</td>' +
@@ -4089,15 +4443,10 @@ function logsRender(d) {
       '<td>' + (l.stream ? '<span class="tag ok">流式</span>' : '<span class="tag">普通</span>') + '</td>' +
       '<td class="muted">' + fmtNum(l.input_tokens) + ' / ' + fmtNum(l.output_tokens) + '</td>' +
       '<td class="muted">' + fmtMoney(l.cost) + '</td>' +
-      '<td class="muted">' + fmtNum(l.duration_ms) + ' ms</td>' +
-      '<td><button class="btn sm" data-log-detail="' + l.id + '">详情</button></td>' +
-    '</tr>').join('')
+      '<td class="muted">' + fmtNum(l.duration_ms) + ' ms</td>');
+  }).join('')
     : '<tr><td colspan="8" class="empty">' +
       (d.total ? '本页没有记录' : '还没有使用记录') + '</td></tr>';
-
-  // 详情需要完整行 —— 存一份索引, 点"详情"时直接取, 不再打一次接口
-  PAGES._logsCache = {};
-  logs.forEach((l) => { PAGES._logsCache[l.id] = l; });
 
   $('#main').innerHTML =
     '<div class="page-head"><h2>使用日志</h2><div class="actions">' +
@@ -4122,21 +4471,21 @@ function logsRender(d) {
           '<option value="success"' + (logsState.status === 'success' ? ' selected' : '') + '>成功</option>' +
           '<option value="error"' + (logsState.status === 'error' ? ' selected' : '') + '>失败</option>' +
         '</select></div>' +
-        // 日期筛选(北京时间): 起止都可留空; 后端按 date(created_at,'+8 hours') 比较
-        '<div class="form-row"><label>开始日期</label>' +
-          '<input id="lg-start" type="date" value="' + esc(logsState.start) + '"></div>' +
-        '<div class="form-row"><label>结束日期</label>' +
-          '<input id="lg-end" type="date" value="' + esc(logsState.end) + '"></div>' +
+        '<div class="form-row date"><label for="lg-start">开始日期 (UTC+8)</label>' +
+          '<input id="lg-start" type="datetime-local" step="1" value="' + esc(range.start) + '"></div>' +
+        '<div class="form-row date"><label for="lg-end">结束日期 (UTC+8)</label>' +
+          '<input id="lg-end" type="datetime-local" step="1" value="' + esc(range.end) + '"></div>' +
         '<div class="form-row"><label>每页</label><select id="lg-size">' +
           [20, 50, 100].map((n) => '<option value="' + n + '"' +
             (pageSize === n ? ' selected' : '') + '>' + n + ' 条</option>').join('') +
         '</select></div>' +
+        '<button class="btn primary" id="lg-apply">查询</button>' +
       '</div></div></div>' +
 
     '<div class="panel"><div class="panel-title">使用记录 (共 ' + fmtNum(d.total || 0) + ' 条)</div>' +
       '<div class="table-wrap"><table><thead><tr>' +
-        '<th>时间 (UTC+8)</th><th>令牌</th><th>模型</th><th>流</th>' +
-        '<th>Tokens (入/出)</th><th>费用</th><th>耗时</th><th>详情</th>' +
+        '<th class="log-exp"></th><th>时间 (UTC+8)</th><th>令牌</th><th>模型</th><th>流</th>' +
+        '<th>Tokens (入/出)</th><th>费用</th><th>耗时</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="panel-body"><div class="pager">' +
         '<span class="muted">第 ' + logsState.page + ' / ' + pageCount + ' 页</span>' +
@@ -4145,22 +4494,25 @@ function logsRender(d) {
       '</div></div>' +
     '</div>';
 
+  // 编辑日期时间时不重绘筛选栏，避免输入到一半时丢失焦点。
+  const query = () => {
+    const start = $('#lg-start').value;
+    const end = $('#lg-end').value;
+    if (start !== range.start) logsState.start = start;
+    if (end !== range.end) logsState.end = end;
+    logsState.page = 1;
+    PAGES.logs();
+  };
+  $('#lg-apply').addEventListener('click', query);
   $('#btn-refresh').addEventListener('click', () => PAGES.logs());
   $('#lg-model').addEventListener('change', (e) => {
-    logsState.model = e.target.value; logsState.page = 1; PAGES.logs();
+    logsState.model = e.target.value; query();
   });
   $('#lg-status').addEventListener('change', (e) => {
-    logsState.status = e.target.value; logsState.page = 1; PAGES.logs();
+    logsState.status = e.target.value; query();
   });
   $('#lg-size').addEventListener('change', (e) => {
-    logsState.pageSize = Number(e.target.value) || 50; logsState.page = 1; PAGES.logs();
-  });
-  // 日期: change 即生效(点日历选完就触发), 不需要额外"应用"按钮
-  $('#lg-start').addEventListener('change', (e) => {
-    logsState.start = e.target.value; logsState.page = 1; PAGES.logs();
-  });
-  $('#lg-end').addEventListener('change', (e) => {
-    logsState.end = e.target.value; logsState.page = 1; PAGES.logs();
+    logsState.pageSize = Number(e.target.value) || 50; query();
   });
   $('#lg-prev').addEventListener('click', () => {
     if (logsState.page > 1) { logsState.page -= 1; PAGES.logs(); }
@@ -4168,89 +4520,97 @@ function logsRender(d) {
   $('#lg-next').addEventListener('click', () => {
     if (logsState.page < pageCount) { logsState.page += 1; PAGES.logs(); }
   });
-  document.querySelectorAll('[data-log-detail]').forEach((el) => {
-    el.addEventListener('click', () => showLogDetail(Number(el.dataset.logDetail)));
+  document.querySelectorAll('[data-log-exp]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const detail = document.querySelector('[data-log-row="' + el.dataset.logExp + '"]');
+      if (!detail) return;
+      const open = detail.hidden;
+      detail.hidden = !open;
+      el.setAttribute('aria-expanded', open ? 'true' : 'false');
+      el.textContent = open ? '▾' : '▸';
+      const tr = el.closest('tr');
+      if (tr) tr.classList.toggle('is-open', open);
+    });
   });
 }
 
-/** 单条使用记录的详情弹窗 */
-function showLogDetail(id) {
-  const l = (PAGES._logsCache || {})[id];
-  if (!l) return;
+/** 展开详情里的一行：左侧标签 + 右侧内容。 */
+function logDetailLine(k, v) {
+  return '<div class="log-kv"><span class="log-k">' + esc(k) + '</span>' +
+    '<span class="log-v">' + v + '</span></div>';
+}
 
-  // ---- 额度变动行(管理员调整额度): 详情写「管理员将用户额度增加到 X 额度」 ----
+/** 单条使用记录的详情内容（行下展开，不再弹窗）。 */
+function logDetailHTML(l) {
+  // ---- 额度变动行(管理员调整额度) ----
   if (l.credit_kind === 'admin') {
     const up = Number(l.credit) >= 0;
     const amount = (up ? '+' : '−') + fmtMoney(Math.abs(Number(l.credit) || 0));
     const color = up ? '#2563eb' : '#dc2626';
     const desc = '管理员将用户额度' + (up ? '增加到 ' : '减少到 ') +
       fmtMoney(l.balance_after) + ' 额度';
-    openModal('使用详情 #' + l.id,
-      '<p style="font-size:14px;line-height:1.9;margin:0 0 10px">' +
-        '<span class="tag warn">额度调整</span> ' + esc(desc) +
-      '</p>' +
-      '<table><tbody>' +
-        row2('详情', esc(desc)) +
-        row2('类型', '管理员调整额度') +
-        row2('变动金额', '<strong style="color:' + color + '">' + amount + '</strong>') +
-        row2('调整后余额', '<strong>' + fmtMoney(l.balance_after) + '</strong>') +
-        row2('操作管理员', esc(l.operator || '管理员')) +
-        row2('时间', fmtTime(l.created_at)) +
-        row2('记录 ID', '<span class="mono">' + esc(l.request_id || '-') + '</span>') +
-      '</tbody></table>',
-      '<button class="btn primary" id="m-close">关闭</button>');
-    $('#m-close').addEventListener('click', closeModal);
-    return;
+    return '<div class="log-detail-inner">' +
+      logDetailLine('详情', '<span class="tag warn">额度调整</span> ' + esc(desc)) +
+      logDetailLine('类型', '管理员调整额度') +
+      logDetailLine('变动金额', '<strong style="color:' + color + '">' + amount + '</strong>') +
+      logDetailLine('调整后余额', '<strong>' + fmtMoney(l.balance_after) + '</strong>') +
+      logDetailLine('操作管理员', esc(l.operator || '管理员')) +
+      logDetailLine('时间', fmtTime(l.created_at)) +
+      logDetailLine('记录 ID', '<span class="mono">' + esc(l.request_id || '-') + '</span>') +
+    '</div>';
   }
 
   // ---- 签到行: 单独一套详情(见 getSelfLogs 的 UNION 说明) ----
-  // 老板需求: 「详情设置: 每日签到成功, 增加额度 $25.0000 额度, 签到时间」。
   if (l.checkin) {
-    // request_id 形如 'checkin:<北京日期>', 拆出来当"签到日"展示
     const rid = String(l.request_id || '');
     const day = rid.indexOf('checkin:') === 0 ? rid.slice(8) : '';
-    openModal('使用详情 #' + l.id,
-      '<p style="font-size:14px;line-height:1.9;margin:0 0 10px">' +
-        '<span class="tag ok">每日签到成功</span> ' +
-        '增加额度 <strong style="color:#2563eb">+' + fmtMoney(l.credit) + '</strong>' +
-      '</p>' +
-      '<table><tbody>' +
-        row2('类型', '每日签到') +
-        row2('签到时间', fmtTime(l.created_at)) +
-        row2('签到日 (北京时间)', day || fmtTime(l.created_at)) +
-        row2('增加额度', '<strong style="color:#2563eb">+' + fmtMoney(l.credit) + '</strong>') +
-        row2('规则', '每天一次, 随机 +50 ~ 100; 按北京时间零点重置') +
-        row2('记录 ID', '<span class="mono">' + esc(rid || '-') + '</span>') +
-      '</tbody></table>',
-      '<button class="btn primary" id="m-close">关闭</button>');
-    $('#m-close').addEventListener('click', closeModal);
-    return;
+    return '<div class="log-detail-inner">' +
+      logDetailLine('详情', '<span class="tag ok">每日签到成功</span> ' +
+        '增加额度 <strong style="color:#2563eb">+' + fmtMoney(l.credit) + '</strong>') +
+      logDetailLine('签到时间', fmtTime(l.created_at)) +
+      logDetailLine('签到日 (北京时间)', day || fmtTime(l.created_at)) +
+      logDetailLine('增加额度', '<strong style="color:#2563eb">+' + fmtMoney(l.credit) + '</strong>') +
+      logDetailLine('规则', '每天一次, 随机 +50 ~ 100; 按北京时间零点重置') +
+      logDetailLine('记录 ID', '<span class="mono">' + esc(rid || '-') + '</span>') +
+    '</div>';
   }
 
   const statusHtml = l.error
     ? '<span class="tag err">失败</span>'
     : '<span class="tag ok">成功</span>';
-  // 🚨 面向业务用户: 详情里**不露上游** —— 上游模型名 / 上游账号 / User-Agent 都属于
-  // 网关内部信息, 用户看到了只会困惑(而且后端 /logs 也压根不下发这些字段, 见 getLogs)。
-  openModal('使用详情 #' + l.id,
-    '<table><tbody>' +
-      row2('时间', fmtTime(l.created_at)) +
-      row2('结果', statusHtml) +
-      row2('请求模型', '<span class="mono">' + esc(l.requested_model || l.model || '-') + '</span>') +
-      row2('Request ID', '<span class="mono">' + esc(l.request_id || '-') + '</span>') +
-      row2('令牌', esc(l.key_name || '-') + (l.key_value ? ' <span class="muted mono">' + esc(l.key_value) + '</span>' : '')) +
-      row2('流式', l.stream ? '是' : '否') +
-      row2('输入 Tokens', fmtNum(l.input_tokens)) +
-      row2('输出 Tokens', fmtNum(l.output_tokens)) +
-      row2('缓存读 Tokens', fmtNum(l.cache_read_tokens)) +
-      row2('缓存写 Tokens', fmtNum(l.cache_creation_tokens)) +
-      row2('费用', fmtMoney(l.cost)) +
-      row2('耗时', fmtNum(l.duration_ms) + ' ms') +
-      row2('首 Token 耗时', l.first_token_ms == null ? '-' : fmtNum(l.first_token_ms) + ' ms') +
-      row2('IP', esc(l.ip_address || '-')) +
-    '</tbody></table>',
-    '<button class="btn primary" id="m-close">关闭</button>');
-  $('#m-close').addEventListener('click', closeModal);
+  const duration = l.duration_ms ? fmtNum(l.duration_ms) + ' ms' : '-';
+  const firstToken = l.first_token_ms == null ? '-' : fmtNum(l.first_token_ms) + ' ms';
+  const cache = fmtNum(l.cache_read_tokens) + ' / ' + fmtNum(l.cache_creation_tokens);
+  // 🚨 面向业务用户: 这里**不露上游** —— 上游模型名 / 上游账号 / User-Agent 都属于
+  // 网关内部信息, 用户看到了只会困惑(而且后端 /logs 也压根不下发这些字段, 见 getSelfLogs)。
+  return '<div class="log-detail-inner">' +
+    logDetailLine('缓存 Tokens', cache) +
+    logDetailLine('请求模型', '<span class="mono">' + esc(l.requested_model || l.model || '-') + '</span>') +
+    logDetailLine('日志详情', statusHtml + ' · ' + (l.stream ? '流式' : '普通') +
+      ' · 耗时 ' + duration + ' · 首 Token ' + firstToken +
+      ' · IP ' + esc(l.ip_address || '-')) +
+    logDetailLine('计费明细', '输入 ' + fmtNum(l.input_tokens) + ' tokens · 输出 ' +
+      fmtNum(l.output_tokens) + ' tokens · 实际费用 <strong>' + fmtMoney(l.cost) + '</strong>') +
+    logDetailLine('请求信息', 'Request ID <span class="mono">' + esc(l.request_id || '-') + '</span>' +
+      ' · 令牌 ' + esc(l.key_name || '-') +
+      (l.key_value ? ' <span class="muted mono">' + esc(l.key_value) + '</span>' : '')) +
+  '</div>';
+}
+
+/** 行下展开的详情行：默认 hidden，点左侧箭头再显示。 */
+function logDetailRow(l) {
+  const id = esc(String(l.id));
+  return '<tr class="log-detail" data-log-row="' + id + '" hidden>' +
+    '<td colspan="8">' + logDetailHTML(l) + '</td></tr>';
+}
+
+/** 普通数据行 + 紧跟的展开详情行。 */
+function logRow(l, cells) {
+  const id = esc(String(l.id));
+  return '<tr class="log-row">' +
+    '<td class="log-exp"><button type="button" class="log-arrow" data-log-exp="' + id +
+      '" aria-expanded="false" aria-label="展开详情">▸</button></td>' +
+    cells + '</tr>' + logDetailRow(l);
 }
 
 // ======================= 个人资料 =======================
@@ -5438,16 +5798,17 @@ const usageState = {
   pageSize: 50,
   filters: {
     user_id: '', api_key_id: '', group_id: '', account_id: '',
-    model: '', status: '', start: '', end: '', keyword: '',
+    model: '', status: '', start: null, end: null, keyword: '',
   },
   facets: null,
   data: null,
+  range: null,
   cols: {},
 };
 USAGE_COLS.forEach((c) => { usageState.cols[c.key] = !USAGE_HIDDEN[c.key]; });
 
-function usageQuery() {
-  const f = usageState.filters;
+function usageQuery(range = logFilterRange(usageState.filters)) {
+  const f = { ...usageState.filters, ...range };
   const p = new URLSearchParams();
   p.set('limit', String(usageState.pageSize));
   p.set('offset', String((usageState.page - 1) * usageState.pageSize));
@@ -5458,13 +5819,14 @@ function usageQuery() {
   return '/usage?' + p.toString();
 }
 
-async function usageLoad() {
+async function usageLoad(range = logFilterRange(usageState.filters)) {
   const tok = navTok();
-  const d = await api(usageQuery());
+  const d = await api(usageQuery(range));
   // 等待期间用户可能已经点了别的菜单 —— 这时再调 usageRender() 会把旧页面
   // 画到新页面上(地址栏是新的、内容是旧的), 所以直接放弃这次渲染。
   if (gone(tok)) return;
   usageState.data = d;
+  usageState.range = range;
   if (d.filters) usageState.facets = d.filters;
   usageRender();
 }
@@ -5676,6 +6038,7 @@ function usageRender() {
   const s = d.stats || {};
   const f = usageState.facets || {};
   const filters = usageState.filters;
+  const range = usageState.range || { start: String(filters.start || ''), end: String(filters.end || '') };
   // 删除是超管专属(后端也卡了 is_admin, 这里只是"看不见按钮")
   const canDel = IS_ADMIN;
 
@@ -5719,8 +6082,10 @@ function usageRender() {
       '<div class="filter-item"><label>上游账号</label><select id="f-account">' + acctOpts + '</select></div>' +
       '<div class="filter-item"><label>模型</label><select id="f-model">' + modelOpts + '</select></div>' +
       '<div class="filter-item"><label>状态</label><select id="f-status">' + statusOpts + '</select></div>' +
-      '<div class="filter-item date"><label>开始日期</label><input id="f-start" type="date" value="' + esc(filters.start) + '"></div>' +
-      '<div class="filter-item date"><label>结束日期</label><input id="f-end" type="date" value="' + esc(filters.end) + '"></div>' +
+      '<div class="filter-item date"><label for="f-start">开始日期 (UTC+8)</label>' +
+        '<input id="f-start" type="datetime-local" step="1" value="' + esc(range.start) + '"></div>' +
+      '<div class="filter-item date"><label for="f-end">结束日期 (UTC+8)</label>' +
+        '<input id="f-end" type="datetime-local" step="1" value="' + esc(range.end) + '"></div>' +
       '<div class="filter-item wide"><label>关键词</label><input id="f-keyword" placeholder="请求 ID / 邮箱 / Key 名" value="' + esc(filters.keyword) + '"></div>' +
       '<div class="filter-actions">' +
         '<button class="btn primary" id="f-apply">查询</button>' +
@@ -5776,14 +6141,19 @@ function usageRender() {
     filters.account_id = $('#f-account').value;
     filters.model = $('#f-model').value;
     filters.status = $('#f-status').value;
-    filters.start = $('#f-start').value;
-    filters.end = $('#f-end').value;
+    // 与当前默认范围一致就继续跟随时钟；留空表示这一侧不加限制。
+    const start = $('#f-start').value;
+    const end = $('#f-end').value;
+    filters.start = start !== range.start ? start : null;
+    filters.end = end !== range.end ? end : null;
     filters.keyword = $('#f-keyword').value.trim();
   };
 
   $('#f-apply').addEventListener('click', () => reload(() => { readFilters(); usageState.page = 1; }));
   $('#f-reset').addEventListener('click', () => {
-    Object.keys(filters).forEach((k) => { filters[k] = ''; });
+    Object.keys(filters).forEach((k) => {
+      filters[k] = (k === 'start' || k === 'end') ? null : '';
+    });
     reload(() => { usageState.page = 1; });
   });
   $('#f-keyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#f-apply').click(); });

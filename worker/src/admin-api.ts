@@ -111,6 +111,28 @@ function intParam(url: URL, key: string, def: number, min: number, max: number):
   return Math.min(Math.max(Math.floor(n), min), max);
 }
 
+// 两个日志接口都接收北京时间。保留旧客户端传纯日期时的「整天」语义。
+function readLogTimeRange(url: URL): { start: string; end: string } | null {
+  const bound = (key: 'start' | 'end'): string | null => {
+    const value = (url.searchParams.get(key) ?? '').trim();
+    if (!value) return '';
+    const m = /^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d))?)?$/.exec(value);
+    if (!m) return null;
+    const day = new Date(m[1] + 'T00:00:00Z');
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== m[1]) return null;
+    const time = m[2] ? m[2] + ':' + (m[3] ?? '00') : (key === 'end' ? '23:59:59' : '00:00:00');
+    return m[1] + ' ' + time;
+  };
+  const start = bound('start');
+  const end = bound('end');
+  return start === null || end === null ? null : { start, end };
+}
+
+/** ISO UTC 和 SQLite UTC 时间统一到北京时间，按秒与筛选值比较。 */
+function logTimeExpr(col: string): string {
+  return `datetime(${col}, '+8 hours')`;
+}
+
 // ============================================================
 // 菜单权限
 // ============================================================
@@ -125,13 +147,13 @@ function intParam(url: URL, key: string, def: number, min: number, max: number):
  */
 export const MENU_CATALOG: { key: string; label: string }[] = [
   // ---- 我的(所有登录用户) ----
-  { key: 'overview', label: '概览' },
+  { key: 'overview', label: '数据看板' },
   { key: 'mykeys', label: 'API秘钥' },
   { key: 'logs', label: '使用日志' },
   { key: 'profile', label: '个人资料' },
   // ---- 管理(通常只给管理员/运营) ----
   { key: 'dashboard', label: '总览' },
-  { key: 'board', label: '数据看板' },
+  { key: 'board', label: '运营看板' },
   { key: 'keys', label: 'API Key' },
   { key: 'accounts', label: '上游账号' },
   { key: 'groups', label: '分组' },
@@ -277,7 +299,7 @@ export async function handleAdminApi(
       case 'dashboard':
         return await getDashboard(env);
       case 'board':
-        return await getBoard(env, auth);
+        return await getBoard(env, auth, req);
       case 'overview':
         return await getOverview(env, auth);
       case 'profile':
@@ -437,21 +459,27 @@ function bjDayString(d: Date = new Date()): string {
 }
 
 /**
- * GET /api/admin/overview —— 「概览」页。
- *
- * 四块: 额度信息(余额/额度窗口) / 公告 / 用量概览(近 24h 消耗) / 历史使用(按天)。
- * 请求计数一并给出(总请求、近 24h、近 7 天、失败数)。
+ * GET /api/admin/overview —— 「数据看板」页。
+ * 保留历史汇总字段，并提供按请求模型和北京时间日期聚合的近 30 天数据。
  */
 async function getOverview(env: Env, auth: AdminAuthResult): Promise<Response> {
   const me = auth.admin;
   if (!me) return json({ error: { message: 'Unauthorized' } }, 401);
-  const isAdmin = me.is_admin;
+  // 🚨「我的」分组铁律: 数据看板是**个人**数据, 超级管理员也只看自己, 和普通用户一样。
+  // 全站数据只在「管理」分组(dashboard 总览 / board 运营看板)看。用户范围只从会话取,
+  // 不接受任何 user_id 参数。改动这里前先对照 test-roles-guard.mjs 的个人 scope 守卫。
+  const scopeUser: number = me.id;
+  const whereUser = 'WHERE l.user_id = ?1';
+  const userBinds: unknown[] = [scopeUser];
+  const now = new Date();
+  const endDay = bjDayString(now);
+  const startDay = bjDayString(new Date(now.getTime() - 29 * 86400_000));
+  const startUtc = new Date(startDay + 'T00:00:00+08:00').toISOString();
+  // 粗筛用「再往前一天」的日期串: 北京时间凌晨对应 UTC 前一天,
+  // 直接用 startDay 会把 11-10 04:00(UTC 11-09 20:00) 这类记录漏掉。
+  const coarseDay = bjDayString(new Date(now.getTime() - 30 * 86400_000));
 
-  // 非管理员只看自己; 管理员看全站。用 `1=1`/`user_id=?` 两种 where 拼同一批查询。
-  const scopeUser = isAdmin ? null : me.id;
-  const whereUser = scopeUser === null ? '' : 'WHERE l.user_id = ?1';
-
-  const [counts, day24, byDay, announce, meRow] = await Promise.all([
+  const [counts, day24, byDayModel, announce, meRow] = await Promise.all([
     env.DB.prepare(
       `SELECT
          COUNT(*) AS total_requests,
@@ -460,7 +488,7 @@ async function getOverview(env: Env, auth: AdminAuthResult): Promise<Response> {
          COALESCE(SUM(l.actual_cost), 0) AS total_cost
        FROM usage_logs l ${whereUser}`,
     )
-      .bind(...(scopeUser === null ? [] : [scopeUser]))
+      .bind(...userBinds)
       .first<Record<string, number>>(),
 
     // 近 24 小时(滚动窗口, 不是"今天") —— 用 created_at 归一化后比较
@@ -473,25 +501,39 @@ async function getOverview(env: Env, auth: AdminAuthResult): Promise<Response> {
          COALESCE(SUM(l.actual_cost), 0)   AS cost,
          COALESCE(SUM(CASE WHEN l.stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests
        FROM usage_logs l
-       WHERE ${scopeUser === null ? '1=1' : 'l.user_id = ?1'}
+       WHERE l.user_id = ?1
          AND replace(substr(l.created_at, 1, 19), 'T', ' ') >= datetime('now', '-1 day')`,
     )
-      .bind(...(scopeUser === null ? [] : [scopeUser]))
+      .bind(...userBinds)
       .first<Record<string, number>>(),
 
-    // 历史使用: 最近 30 天, 按**北京时区**的日期聚合
+    // 图表与旧 history 复用同一次聚合。只按请求模型分组；没有记录请求名的旧日志归为未记录。
+    // 仅返回调用 Top 20 / 消耗 Top 7 的模型明细，其余按天归并，图表合计不漏算。
+    // 兼容两种 UTC 存储格式。粗筛可命中 (user_id, created_at)，随后用 datetime 精确比较。
     env.DB.prepare(
-      `SELECT date(replace(substr(l.created_at, 1, 19), 'T', ' '), '+8 hours') AS day,
-              COUNT(*) AS requests,
-              COALESCE(SUM(l.input_tokens + l.output_tokens), 0) AS tokens,
-              COALESCE(SUM(l.actual_cost), 0) AS cost
-       FROM usage_logs l
-       WHERE ${scopeUser === null ? '1=1' : 'l.user_id = ?1'}
-         AND replace(substr(l.created_at, 1, 19), 'T', ' ') >= datetime('now', '-30 days')
-       GROUP BY day ORDER BY day DESC LIMIT 30`,
+      `WITH daily AS (
+         SELECT date(l.created_at, '+8 hours') AS day,
+                NULLIF(l.requested_model, '') AS request_model,
+                COUNT(*) AS requests,
+                SUM(l.input_tokens + l.output_tokens) AS tokens,
+                SUM(l.actual_cost) AS cost
+         FROM usage_logs l
+         WHERE l.created_at >= ?1
+           AND datetime(l.created_at) BETWEEN datetime(?2) AND datetime(?3)
+           AND l.user_id = ?4
+         GROUP BY day, request_model
+       ), ordered AS (
+         SELECT request_model,
+                ROW_NUMBER() OVER (ORDER BY SUM(requests) DESC, request_model) AS request_rank,
+                ROW_NUMBER() OVER (ORDER BY SUM(cost) DESC, request_model) AS cost_rank
+         FROM daily GROUP BY request_model
+       )
+       SELECT d.day, o.request_model AS model, SUM(d.requests) AS requests, SUM(d.tokens) AS tokens, SUM(d.cost) AS cost
+       FROM daily d LEFT JOIN ordered o ON d.request_model = o.request_model AND (o.request_rank <= 20 OR o.cost_rank <= 7)
+       GROUP BY d.day, o.request_model ORDER BY d.day, o.request_model`,
     )
-      .bind(...(scopeUser === null ? [] : [scopeUser]))
-      .all<Record<string, unknown>>(),
+      .bind(coarseDay, startUtc, now.toISOString(), ...userBinds)
+      .all<{ day: string; model: string | null; requests: number; tokens: number; cost: number }>(),
 
     // 公告: 存在 settings 表, 管理员在「设置」页维护。读不到就当没有公告(不报错)。
     env.DB.prepare(`SELECT value FROM settings WHERE key = 'announcement'`)
@@ -507,8 +549,19 @@ async function getOverview(env: Env, auth: AdminAuthResult): Promise<Response> {
       .first<Record<string, unknown>>(),
   ]);
 
+  // 从同一批原始整数金额生成兼容的日汇总，避免先转美元再累加。
+  const modelRows = byDayModel.results ?? [];
+  const days = new Map<string, { day: string; requests: number; tokens: number; cost: number }>();
+  for (const r of modelRows) {
+    const day = days.get(r.day) ?? { day: r.day, requests: 0, tokens: 0, cost: 0 };
+    day.requests += r.requests;
+    day.tokens += r.tokens;
+    day.cost += r.cost;
+    days.set(r.day, day);
+  }
+
   return json({
-    scope: isAdmin ? 'all' : 'self',
+    scope: 'self',
     me: {
       id: me.id,
       name: me.name,
@@ -531,32 +584,53 @@ async function getOverview(env: Env, auth: AdminAuthResult): Promise<Response> {
       stream_requests: day24?.stream_requests ?? 0,
       cost: fromMicro(day24?.cost),
     },
-    // 倒序拿到, 前端按时间正序画柱子
-    history: (byDay.results ?? [])
-      .map((r) => ({
-        day: r.day,
-        requests: r.requests,
-        tokens: r.tokens,
-        cost: fromMicro(r.cost),
-      }))
-      .reverse(),
+    // 保留旧调用方使用的日汇总字段；新增模型分析供四个标签页共用。
+    history: Array.from(days.values(), (r) => ({ ...r, cost: fromMicro(r.cost) })),
+    model_analysis: {
+      start_day: startDay,
+      end_day: endDay,
+      by_day_model: modelRows.map((r) => ({ ...r, cost: fromMicro(r.cost) })),
+    },
     announcement: String(announce?.value ?? ''),
   });
 }
 
 /**
- * GET /api/admin/board —— 「数据看板」。
+ * GET /api/admin/board —— 「运营看板」(全站数据)。
  *
  * 模型调用分析 / token 总数 / 消耗分布(按模型、按平台、按天)。
- * 非管理员强制只看自己 —— 这个菜单默认**只给 admin**(见 schema-roles.sql),
- * 但万一被授予自定义角色, 也不能因此泄露全站数据。
+ * 管理员可按 user_id 筛某一个用户; 非管理员强制只看自己 —— 这个菜单默认
+ * **只给 admin**(见 schema-roles.sql), 但万一被授予自定义角色, 传入的
+ * user_id 也一律忽略, 不能因此看到别人的数据。
  */
-async function getBoard(env: Env, auth: AdminAuthResult): Promise<Response> {
+async function getBoard(env: Env, auth: AdminAuthResult, req: Request): Promise<Response> {
   const me = auth.admin;
   if (!me) return json({ error: { message: 'Unauthorized' } }, 401);
   const selfScoped = !me.is_admin;
-  const whereUser = selfScoped ? 'WHERE l.user_id = ?1' : 'WHERE 1=1';
-  const binds: unknown[] = selfScoped ? [me.id] : [];
+
+  // 管理员可指定 user_id; 非管理员永远绑自己的 id, 忽略 query 里的值。
+  // 非法/缺省 id 视为"不筛选"(管理员看全站)。用 bind 传值, 不拼进 SQL。
+  const rawId = new URL(req.url).searchParams.get('user_id');
+  const parsedId = rawId === null ? NaN : Number(rawId);
+  const validId = Number.isInteger(parsedId) && parsedId > 0 ? parsedId : null;
+  const scopeUserId = selfScoped ? me.id : validId;
+  const whereUser = scopeUserId === null ? 'WHERE 1=1' : 'WHERE l.user_id = ?1';
+  const binds: unknown[] = scopeUserId === null ? [] : [scopeUserId];
+
+  // 下拉候选: 只有管理员拿得到全站用户名单; 非管理员给空数组(前端据此不渲染筛选器)。
+  // 名字优先 username(可为空), 再退 email; 限制条数与用户管理页一致。
+  let users: { id: number; label: string; role: string }[] = [];
+  if (!selfScoped) {
+    const userRows = await env.DB.prepare(
+      `SELECT id, username, email, role FROM users WHERE deleted_at IS NULL
+       ORDER BY COALESCE(NULLIF(username, ''), email) ASC LIMIT 500`,
+    ).all<{ id: number; username: string; email: string; role: string }>();
+    users = (userRows.results ?? []).map((u) => ({
+      id: u.id,
+      label: String(u.username || u.email || ('#' + u.id)),
+      role: u.role,
+    }));
+  }
 
   const [totals, byModel, byPlatform, byDay, topKeys] = await Promise.all([
     env.DB.prepare(
@@ -631,8 +705,14 @@ async function getBoard(env: Env, auth: AdminAuthResult): Promise<Response> {
   const inp = Number(totals?.input_tokens ?? 0);
   const out = Number(totals?.output_tokens ?? 0);
 
+  const selectedUser = users.find((u) => u.id === scopeUserId) || null;
   return json({
     scope: selfScoped ? 'self' : 'all',
+    // 用户筛选(仅管理员可传): 下拉名单 + 当前选中的 id/名字, 供前端渲染与回显。
+    can_filter: !selfScoped,
+    users,
+    selected_user_id: scopeUserId,
+    selected_user_label: selectedUser ? selectedUser.label : (selfScoped ? me.name || me.email || ('#' + me.id) : ''),
     totals: {
       requests: totals?.requests ?? 0,
       errors: totals?.errors ?? 0,
@@ -902,30 +982,18 @@ async function getSelfLogs(env: Env, auth: AdminAuthResult, req: Request): Promi
     where.push(`l.model = ?${binds.length}`);
   }
 
-  // 日期筛选: 前端 <input type="date"> 给的是北京时间 YYYY-MM-DD。
-  // 库里 created_at 是 UTC 的 ISO 串, 所以一律按 date(col, '+8 hours') 比较 ——
-  // 与日志页 dayExpr 的 '+8 hours' 约定一致; 直接比 UTC 会整体错 8 小时。
-  const start = (url.searchParams.get('start') ?? '').trim();
-  const end = (url.searchParams.get('end') ?? '').trim();
-  const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  // 日期占位符记下来, 签到/额度两条 UNION 分支复用同两个参数
-  let startPh = '';
-  let endPh = '';
-  if (isDay(start)) {
-    binds.push(start);
-    startPh = `?${binds.length}`;
-  }
-  if (isDay(end)) {
-    binds.push(end);
-    endPh = `?${binds.length}`;
-  }
-  const dayConds = (col: string): string[] => {
-    const out: string[] = [];
-    if (startPh) out.push(`date(${col}, '+8 hours') >= ${startPh}`);
-    if (endPh) out.push(`date(${col}, '+8 hours') <= ${endPh}`);
-    return out;
-  };
-  where.push(...dayConds('l.created_at'));
+  const range = readLogTimeRange(url);
+  if (!range) return badRequest('日志日期格式应为 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM[:SS]（北京时间）。');
+  // 起止参数由调用、签到和额度流水三个分支共用。
+  const timeBounds = [
+    { op: '>=', value: range.start },
+    { op: '<=', value: range.end },
+  ].filter(({ value }) => value).map(({ op, value }) => {
+    binds.push(value);
+    return { op, ph: `?${binds.length}` };
+  });
+  const timeConds = (col: string) => timeBounds.map(({ op, ph }) => `${logTimeExpr(col)} ${op} ${ph}`);
+  where.push(...timeConds('l.created_at'));
 
   if (status === 'error') where.push(`l.model LIKE 'error:%'`);
   else if (status === 'success') where.push(`l.model NOT LIKE 'error:%'`);
@@ -981,7 +1049,7 @@ async function getSelfLogs(env: Env, auth: AdminAuthResult, req: Request): Promi
               NULL AS key_name, NULL AS key_id, NULL AS key_value,
               '' AS operator, 0 AS balance_after
        FROM user_checkins c
-       WHERE c.user_id = ${nextPh(me.id)}${dayConds('c.created_at').map((s) => ' AND ' + s).join('')}`);
+       WHERE c.user_id = ${nextPh(me.id)}${timeConds('c.created_at').map((s) => ' AND ' + s).join('')}`);
   }
 
   // 额度流水: id 用 -(1e9 + rowid) —— 与 usage_logs 的正数 id 和签到的 -rowid 都不撞,
@@ -995,7 +1063,7 @@ async function getSelfLogs(env: Env, auth: AdminAuthResult, req: Request): Promi
               NULL AS key_name, NULL AS key_id, NULL AS key_value,
               b.operator AS operator, b.balance_after AS balance_after
        FROM balance_logs b
-       WHERE b.user_id = ${nextPh(me.id)}${dayConds('b.created_at').map((s) => ' AND ' + s).join('')}`);
+       WHERE b.user_id = ${nextPh(me.id)}${timeConds('b.created_at').map((s) => ' AND ' + s).join('')}`);
   }
 
   const unionSql = parts.join(' UNION ALL ');
@@ -3358,8 +3426,8 @@ async function getUsage(
   const groupId = g('group_id');
   const model = g('model');
   const status = g('status'); // success | error
-  const start = g('start'); // YYYY-MM-DD
-  const end = g('end'); // YYYY-MM-DD
+  const range = readLogTimeRange(url);
+  if (!range) return badRequest('日志日期格式应为 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM[:SS]（北京时间）。');
   const keyword = g('keyword');
 
   const where: string[] = [];
@@ -3405,11 +3473,9 @@ async function getUsage(
   if (status === 'error') where.push(`l.model LIKE 'error:%'`);
   else if (status === 'success') where.push(`l.model NOT LIKE 'error:%'`);
 
-  // 归一化 created_at 后按天比较(两种格式统一成 YYYY-MM-DD HH:MM:SS),
-  // 并整体 +8 小时 —— 让「天」的边界落在北京时间零点。
-  const dayExpr = `date(replace(substr(l.created_at, 1, 19), 'T', ' '), '+8 hours')`;
-  if (start) cond(`${dayExpr} >= ?`, start);
-  if (end) cond(`${dayExpr} <= ?`, end);
+  const timeExpr = logTimeExpr('l.created_at');
+  if (range.start) cond(`${timeExpr} >= ?`, range.start);
+  if (range.end) cond(`${timeExpr} <= ?`, range.end);
   if (keyword) {
     const kw = `%${keyword}%`;
     cond(

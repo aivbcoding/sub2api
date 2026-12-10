@@ -378,8 +378,27 @@ check('概览页含额度信息(余额卡片)',
   /statIco\('ci-green', 'wallet'/.test(inline) && /fmtMoney2\(me\.balance\)/.test(inline));
 check('概览页含公告信息块', /公告信息/.test(inline));
 check('概览页含近 24h 消耗', /近 24 小时/.test(inline) && /last24h/.test(apiTs));
-check('概览页含历史使用情况', /历史使用情况/.test(inline));
+// 2026-12-09: 「历史使用情况」并入「模型数据分析」四个页签, 默认消耗分布。
+// 断言换成结构检查 —— 意图不变(首页仍要能看用量), 只是呈现方式变了。
+check('数据看板含模型数据分析四页签',
+  ['模型数据分析', '消耗分布', '消耗趋势', '调用次数分布', '调用次数排行'].every((s) => inline.includes(s)) &&
+  /const OVERVIEW_TABS = \[/.test(inline) && /data-ov-tab="' \+ id \+ '"/.test(inline));
+check('模型分析默认页签是消耗分布',
+  /\[\s*'cost',\s*'消耗分布',\s*'模型消耗分布'\s*\]/.test(inline) && /i === 0 \? ' active' : ''/.test(inline));
+check('旧「历史使用情况」面板已移除', !/历史使用情况/.test(inline));
+check('看板接口下发 model_analysis(按天 × 请求模型)',
+  /model_analysis: \{/.test(apiTs) && /by_day_model/.test(apiTs) && /start_day: startDay/.test(apiTs));
+check('模型分析只按请求模型聚合(不读上游模型)',
+  /NULLIF\(l\.requested_model, ''\) AS request_model/.test(apiTs) && !/upstream_model AS request_model/.test(apiTs));
 check('概览页含请求计数', /请求数/.test(inline));
+
+// 页面大标题必须与侧栏/PAGE_TITLES 同一份文案 —— 踩过: 侧栏改「运营看板」,
+// 页内 h2 还写着「数据看板」, 进去像点错了菜单。
+const pageTitleOf = (k) => (new RegExp("\\b" + k + ": '([^']+)'").exec(inline) || [])[1];
+check('数据看板页标题与菜单一致(overview)',
+  pageTitleOf('overview') === '数据看板' && /<h2>数据看板<\/h2>/.test(inline), pageTitleOf('overview'));
+check('运营看板页标题与菜单一致(board, 不再叫数据看板)',
+  pageTitleOf('board') === '运营看板' && /<h2>运营看板<\/h2>/.test(inline), pageTitleOf('board'));
 
 // 数据看板
 check('看板有模型调用分析', /模型调用分析/.test(inline) && /by_model/.test(apiTs));
@@ -387,14 +406,47 @@ check('看板有 token 总数', /Token 总数/.test(inline) && /total_tokens/.te
 check('看板有消耗分布(按天/平台/Key)', /by_platform/.test(apiTs) && /by_key/.test(apiTs) && /by_day/.test(apiTs));
 check('看板非管理员强制只看自己', /const selfScoped = !me\.is_admin;/.test(apiTs));
 
-// 使用日志: 八列
+// 「我的」分组铁律: 数据看板永远只看当前用户, 超管也一样(2026-12-09 老板要求)。
+// 全站只在「管理」分组的总览/运营看板。踩过: 超管进数据看板显示"全站数据/累计 3645 次"。
+check('数据看板强制个人 scope(超管也只看自己)',
+  /const scopeUser: number = me\.id;/.test(apiTs) && !/scopeUser = isAdmin \? null : me\.id/.test(apiTs));
+check('数据看板 scope 恒为 self(不再下发 all)',
+  /scope: 'self',/.test(apiTs) && !/scope: isAdmin \? 'all' : 'self'/.test(apiTs));
+check('数据看板三处查询都按 l.user_id 绑定',
+  /const whereUser = 'WHERE l\.user_id = \?1';/.test(apiTs) &&
+  /WHERE l\.user_id = \?1\s*\n\s*AND replace\(substr/.test(apiTs) &&
+  /AND l\.user_id = \?4/.test(apiTs));
+check('「我的」其他页(my/keys、logs、profile)都绑 me.id',
+  /WHERE k\.user_id = \?1 AND k\.deleted_at IS NULL/.test(apiTs) &&
+  /const where: string\[\] = \['l\.user_id = \?1'\]/.test(apiTs) &&
+  /FROM usage_logs l WHERE l\.user_id = \?1/.test(apiTs));
+check('管理端运营看板仍可看全站(user_id 仅管理员可筛)',
+  /getBoard\(env, auth, req\)/.test(apiTs) && /can_filter: !selfScoped/.test(apiTs));
+
+// 运营看板增强: 用户筛选 + 折线图 + 饼图
+check('运营看板后端接 req 并解析 user_id',
+  /getBoard\(env, auth, req\)/.test(apiTs) && /searchParams\.get\('user_id'\)/.test(apiTs));
+check('运营看板非管理员忽略传入 user_id(强制绑自己)',
+  /const scopeUserId = selfScoped \? me\.id : validId;/.test(apiTs));
+check('运营看板下发用户名单与筛选标记(仅管理员)',
+  /can_filter: !selfScoped/.test(apiTs) && /selected_user_id/.test(apiTs) && /const userRows = await env\.DB\.prepare/.test(apiTs));
+check('运营看板前端有用户筛选下拉并重拉',
+  /id="bd-user"/.test(inline) && /boardUserId = sel\.value/.test(inline) && /PAGES\.board\(\)/.test(inline));
+check('运营看板有折线图与饼图函数',
+  /function boardLineChart\(rows\)/.test(inline) && /function boardPieChart\(items, unit\)/.test(inline));
+check('运营看板渲染折线图与两块饼图',
+  /请求与消耗趋势/.test(inline) && /boardLineChart\(byDay\)/.test(inline) &&
+  /消耗占比 · 按上游平台/.test(inline) && /调用占比 · 按模型/.test(inline));
+
+// 使用日志: 左侧箭头 + 七列数据，详情改为行下展开
 console.log('\n[14] 使用日志列');
-for (const col of ['时间 (UTC+8)', '令牌', '模型', '>流<', 'Tokens (入/出)', '费用', '耗时', '详情']) {
+for (const col of ['时间 (UTC+8)', '令牌', '模型', '>流<', 'Tokens (入/出)', '费用', '耗时']) {
   check(`表头含「${col}」`, inline.includes(col));
 }
+check('表头有展开箭头列', /<th class="log-exp"><\/th>/.test(inline));
 check('use日志按会话用户过滤', /GET \/api\/admin\/logs[\s\S]{0,900}l\.user_id = \?1/.test(apiTs));
 check('日志里的 Key 明文被打码', /function maskKey\(/.test(apiTs) && /maskKey\(String\(r\.key_value/.test(apiTs));
-check('日志有详情弹窗', /function showLogDetail\(id\)/.test(inline));
+check('日志详情改为行下展开', /function logDetailHTML\(l\)/.test(inline) && /data-log-exp/.test(inline));
 check('日志有分页', /logsState/.test(inline) && /lg-next/.test(inline));
 
 // 个人资料 + 签到

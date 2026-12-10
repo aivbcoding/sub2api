@@ -845,18 +845,22 @@ check('CSS: 多选列窄且有勾选框样式',
 // 用户要的是「点开详情只看见跟我有关的东西」—— 上游模型名 / 上游账号 / UA 都是网关内部信息,
 // 而且后端 /api/admin/logs 现在压根不下发, 前端就算想显示也拿不到(双保险)。
 const apiSrc = readFileSync(resolve(here, '../src/admin-api.ts'), 'utf8');
-const logDetailIdx = inline.indexOf('function showLogDetail');
+const logDetailIdx = inline.indexOf('function logDetailHTML');
 const ldBody = logDetailIdx === -1 ? '' : (bodyFrom(inline, logDetailIdx) ?? '');
-check('抠到 showLogDetail()', ldBody.length > 500, 'len=' + ldBody.length);
-check('🧨 详情里不再显示「上游模型」', ldBody.indexOf("row2('上游模型'") === -1);
-check('🧨 详情里不再显示「上游账号」', ldBody.indexOf("row2('上游账号'") === -1);
-check('🧨 详情里不再显示「User-Agent」', ldBody.indexOf("row2('User-Agent'") === -1);
+// 注释里会写"不露上游模型/账号/UA"，断言只看代码，避免被自己的说明误伤。
+const ldCode = ldBody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+check('抠到 logDetailHTML()', ldBody.length > 500, 'len=' + ldBody.length);
+check('🧨 详情里不再显示「上游模型」', ldCode.indexOf('上游模型') === -1);
+check('🧨 详情里不再显示「上游账号」', ldCode.indexOf('上游账号') === -1);
+check('🧨 详情里不再显示「User-Agent」', ldCode.indexOf('User-Agent') === -1);
 check('详情页不读取 l.upstream_model / l.user_agent / l.account_name',
   !/l\.upstream_model/.test(ldBody) && !/l\.user_agent/.test(ldBody) && !/l\.account_(name|platform)/.test(ldBody));
-check('详情保留用户关心的字段(时间/结果/模型/令牌/费用)',
-  ["row2('时间'", "row2('结果'", "row2('请求模型'", "row2('令牌'", "row2('费用'"].every((s) => ldBody.includes(s)));
+check('详情保留用户关心的字段(缓存/模型/结果/费用/请求信息)',
+  ['缓存 Tokens', '请求模型', '日志详情', '计费明细', '请求信息'].every((s) => ldBody.includes(s)));
 check('详情的请求模型回落到 l.model(requested_model 为空时不留白)',
   /l\.requested_model \|\| l\.model \|\| '-'/.test(ldBody));
+check('详情改为行下展开, 不再调用弹窗',
+  ldBody.indexOf('openModal') === -1 && inline.includes('data-log-exp') && inline.includes('data-log-row'));
 
 const logsRenderIdx2 = inline.indexOf('function logsRender');
 const lrBody = logsRenderIdx2 === -1 ? '' : (bodyFrom(inline, logsRenderIdx2) ?? '');

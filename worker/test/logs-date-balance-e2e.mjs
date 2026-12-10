@@ -64,8 +64,13 @@ function bjDay(offset = 0) {
 }
 /** 把某天的北京时间 12:00 换成 UTC ISO(存库用) */
 function bjNoonIso(offset = 0) {
+  return bjTimeIso(offset, 12, 0, 0);
+}
+
+/** 北京时间某天 hh:mm:ss 对应的 UTC ISO；hh=0 会落到 UTC 前一天 16 点 */
+function bjTimeIso(offset = 0, hh = 0, mm = 0, ss = 0) {
   const t = new Date(Date.now() + 8 * 3600 * 1000 + offset * 86400 * 1000);
-  t.setUTCHours(4, 0, 0, 0); // 北京 12:00 == UTC 04:00
+  t.setUTCHours(hh - 8, mm, ss, 0);
   return t.toISOString();
 }
 
@@ -86,6 +91,12 @@ check('拿到当前管理员 id', meId > 0, 'id=' + meId);
 
 const logs = async (qs) => {
   const r = await fetch(`${BASE}/api/admin/logs?limit=200&offset=0` + qs, { headers: H });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, total: Number(j.total ?? 0), rows: j.logs || [] };
+};
+
+const usage = async (qs) => {
+  const r = await fetch(`${BASE}/api/admin/usage?limit=200&offset=0` + qs, { headers: H });
   const j = await r.json().catch(() => ({}));
   return { status: r.status, total: Number(j.total ?? 0), rows: j.logs || [] };
 };
@@ -168,6 +179,32 @@ check('只给 end(到 3 天前): 只剩 3 天前那条', untilOld.total === 1, '
 
 const range = await logs(`&model=${encodeURIComponent(MK)}&start=${bjDay(-3)}&end=${day0}`);
 check('区间筛选: 两条都在', range.total === 2, 'total=' + range.total);
+
+// ---------- [4] 精确到秒的时间范围（两个日志页共用的筛选语义） ----------
+const MKT = MK + '-time';
+const t001 = bjTimeIso(0, 0, 0, 1);
+const t0059 = bjTimeIso(0, 0, 59, 59);
+const t0100 = bjTimeIso(0, 1, 0, 1);
+for (const [rid, at] of [['t001', t001], ['t0059', t0059], ['t0100', t0100]]) {
+  await d1(`INSERT INTO usage_logs (request_id, user_id, api_key_id, model, requested_model, total_cost, actual_cost, created_at)
+            VALUES ('e2e-${rid}-${MKT}', ${meId}, 1, '${MKT}', '${MKT}', 1, 1, '${at}');`);
+}
+const mkt = encodeURIComponent(MKT);
+const secStart = `${day0}T00:00:00`;
+const secEnd = `${day0}T01:00:00`;
+const logsSec = await logs(`&model=${mkt}&start=${secStart}&end=${secEnd}`);
+check('/logs 秒级上界含 00:00:01 / 00:59:59，排掉 01:00:01',
+  logsSec.total === 2, 'total=' + logsSec.total + ' rows=' + JSON.stringify(logsSec.rows.map((r) => r.created_at)));
+const usageSec = await usage(`&model=${mkt}&start=${secStart}&end=${secEnd}`);
+check('管理日志(请求日志)秒级筛选结果一致',
+  usageSec.status === 200 && usageSec.total === 2, 'status=' + usageSec.status + ' total=' + usageSec.total);
+const logsFromOneMin = await logs(`&model=${mkt}&start=${day0}T00:01:00&end=${secEnd}`);
+check('把开始时间推到 00:01 后只剩 00:59:59', logsFromOneMin.total === 1, 'total=' + logsFromOneMin.total);
+const badLogDate = await logs('&start=not-a-date');
+const badUsageDate = await usage('&start=not-a-date');
+check('非法日期返回 400（不静默忽略）',
+  badLogDate.status === 400 && badUsageDate.status === 400,
+  'logs=' + badLogDate.status + ' usage=' + badUsageDate.status);
 
 const tomorrow = await logs(`&start=${bjDay(1)}`);
 check('从明天开始: 一条都没有(额度行也被日期挡住)', tomorrow.total === 0, 'total=' + tomorrow.total);

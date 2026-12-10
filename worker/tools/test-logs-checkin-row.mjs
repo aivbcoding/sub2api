@@ -39,8 +39,7 @@ function slice(from, to) {
 // 都不在测试里执行, 只要语句完整就不会炸。
 const src =
   slice('const logsState =', 'function logsRender') +
-  '\n' + slice('function logsRender', '/** 单条使用记录的详情弹窗 */') +
-  '\n' + slice('/** 单条使用记录的详情弹窗 */', '// ======================= 个人资料');
+  '\n' + slice('function logsRender', '// ======================= 个人资料');
 
 // ---- 迷你 DOM ----
 class El {
@@ -71,9 +70,35 @@ function check(name, cond, detail = '') {
 function build() {
   const els = {};
   const getEl = (k) => (els[k] = els[k] || new El(k));
+  const arrows = [];
+  const details = new Map();
   const doc = {
-    querySelector(sel) { return getEl(sel.startsWith('#') ? sel.slice(1) : sel); },
-    querySelectorAll() { return []; },
+    querySelector(sel) {
+      const row = /^\[data-log-row="([^"]+)"\]$/.exec(sel);
+      if (row) {
+        if (!details.has(row[1])) details.set(row[1], { hidden: true });
+        return details.get(row[1]);
+      }
+      return getEl(sel.startsWith('#') ? sel.slice(1) : sel);
+    },
+    querySelectorAll(sel) {
+      if (sel !== '[data-log-exp]') return [];
+      arrows.length = 0;
+      const ids = [...getEl('main').innerHTML.matchAll(/data-log-exp="([^"]+)"/g)].map((m) => m[1]);
+      for (const id of ids) {
+        const handlers = [];
+        arrows.push({
+          dataset: { logExp: id },
+          textContent: '▸',
+          attrs: {},
+          handlers,
+          addEventListener(type, fn) { if (type === 'click') handlers.push(fn); },
+          setAttribute(k, v) { this.attrs[k] = v; },
+          closest() { return { classList: { toggle() {} } }; },
+        });
+      }
+      return arrows;
+    },
   };
   const $ = (sel) => doc.querySelector(sel);
   const captured = { modalTitle: '', modalBody: '' };
@@ -99,10 +124,10 @@ function build() {
   };
   const api = new Function(
     'esc', 'fmtTime', 'fmtNum', 'fmtMoney', 'fmtMoney2', 'avgCost', 'statCard', 'statIco', 'row2', 'openModal', 'closeModal', '$', 'document', 'PAGES',
-    src + '\nreturn { logsRender, showLogDetail, logsState };',
+    src + '\nreturn { logsRender, logDetailHTML, logsState };',
   )(stubs.esc, stubs.fmtTime, stubs.fmtNum, stubs.fmtMoney, stubs.fmtMoney2, stubs.avgCost, stubs.statCard, stubs.statIco, stubs.row2,
     stubs.openModal, stubs.closeModal, $, doc, PAGES);
-  return { api, getEl, captured, PAGES };
+  return { api, getEl, captured, PAGES, arrows, details };
 }
 
 const checkinRow = {
@@ -174,6 +199,17 @@ function main() {
     check('签到行: 费用列 = 蓝色 +$25.5000', h.includes('+$25.5000') && h.includes('color:#2563eb'));
     check('普通行: 模型名照常显示', h.includes('gpt-4o') && h.includes('我的Key'));
     check('签到行不出现令牌名(空字段)', !h.includes('每日签到</span></td>\n<td class="mono">我的Key'));
+    check('日期控件是 datetime-local(支持到秒)',
+      h.includes('id="lg-start" type="datetime-local" step="1"') &&
+      h.includes('id="lg-end" type="datetime-local" step="1"'));
+    check('左侧箭头 + 行下详情，不再用详情按钮',
+      h.includes('data-log-exp="77"') && h.includes('data-log-row="77" hidden') &&
+      !h.includes('data-log-detail'));
+    check('箭头点击切换 hidden / aria-expanded，不走弹窗',
+      src.includes('const open = detail.hidden') &&
+      src.includes('detail.hidden = !open') &&
+      src.includes("el.setAttribute('aria-expanded'") &&
+      !src.includes('openModal('));
   }
 
   console.log('\n[2] 空态文案');
@@ -184,13 +220,10 @@ function main() {
     check('无记录时 = 「还没有使用记录」', h.includes('还没有使用记录') && !h.includes('还没有调用记录'));
   }
 
-  console.log('\n[3] 详情弹窗(签到行)');
+  console.log('\n[3] 展开详情(签到行)');
   {
-    const { api, captured } = build();
-    api.logsRender({ logs: [checkinRow], summary: {}, models: [], total: 1, limit: 50, offset: 0 });
-    api.showLogDetail(-1);
-    check('标题 = 使用详情 #-1', captured.modalTitle === '使用详情 #-1', captured.modalTitle);
-    const b = captured.modalBody;
+    const { api } = build();
+    const b = api.logDetailHTML(checkinRow);
     check('正文含「每日签到成功」', b.includes('每日签到成功'), b.slice(0, 200));
     check('正文含「增加额度 +$25.5000」', b.includes('增加额度') && b.includes('+$25.5000'), b.slice(0, 300));
     check('含「签到时间」行', b.includes('签到时间'));
@@ -198,15 +231,34 @@ function main() {
     check('含记录 ID 与规则说明', b.includes('checkin:2026-10-16') && b.includes('随机 +50 ~ 100'));
   }
 
-  console.log('\n[4] 详情弹窗(普通调用行)不受影响');
+  console.log('\n[4] 展开详情(普通调用行)不受影响');
   {
-    const { api, captured } = build();
-    api.logsRender({ logs: [callRow], summary: {}, models: [], total: 1, limit: 50, offset: 0 });
-    api.showLogDetail(77);
-    check('标题 = 使用详情 #77', captured.modalTitle === '使用详情 #77', captured.modalTitle);
+    const { api } = build();
+    const b = api.logDetailHTML(callRow);
     check('正文含普通字段(请求模型/费用/耗时)',
-      captured.modalBody.includes('gpt-4o') && captured.modalBody.includes('费用') && captured.modalBody.includes('耗时'));
-    check('普通详情不含签到文案', !captured.modalBody.includes('每日签到成功'));
+      b.includes('gpt-4o') && b.includes('费用') && b.includes('耗时'));
+    check('普通详情不含签到文案', !b.includes('每日签到成功'));
+    check('普通详情不含上游信息',
+      !b.includes('上游模型') && !b.includes('上游账号') && !b.includes('User-Agent'));
+  }
+
+  console.log('\n[5] 点箭头展开 / 收起');
+  {
+    const { api, arrows, details } = build();
+    api.logsRender({ logs: [callRow], summary: {}, models: [], total: 1, limit: 50, offset: 0 });
+    const arrow = arrows.find((a) => a.dataset.logExp === '77');
+    check('渲染后拿到左侧箭头', !!arrow);
+    if (arrow) {
+      arrow.handlers[0]();
+      const detail = details.get('77');
+      check('展开: hidden=false / 箭头 ▾ / aria-expanded=true',
+        !!detail && detail.hidden === false && arrow.textContent === '▾' &&
+        arrow.attrs['aria-expanded'] === 'true');
+      arrow.handlers[0]();
+      check('收起: hidden=true / 箭头 ▸ / aria-expanded=false',
+        detail.hidden === true && arrow.textContent === '▸' &&
+        arrow.attrs['aria-expanded'] === 'false');
+    }
   }
 
   console.log(`\n=== 结果: ${pass} passed, ${fail} failed ===\n`);
