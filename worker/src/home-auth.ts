@@ -341,8 +341,8 @@ export const HOME_AUTH_JS = String.raw`
       if (password.value.length < password.minLength) { message('密码至少 ' + password.minLength + ' 位。', 'error'); password.focus(); return; }
       if (password.value !== confirm.value) { message('两次密码不一致。', 'error'); confirm.focus(); return; }
       const inviteCode = invite.value.trim();
-      if (!/^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(inviteCode) && !/^S2A-[0-9A-F]{32}$/i.test(inviteCode)) {
-        message('请输入 6 位邀请码（区分大小写）或原有长码。', 'error'); invite.focus(); return;
+      if (!/^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(inviteCode)) {
+        message('请输入 6 位邀请码（区分大小写）。', 'error'); invite.focus(); return;
       }
       const body = { email: address, username: name.value.trim(), password: password.value, invite_code: inviteCode };
       setBusy('register');

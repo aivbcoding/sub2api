@@ -291,3 +291,110 @@ FROM api_keys k
 JOIN users u ON u.id = k.user_id
 LEFT JOIN groups g ON g.id = k.group_id AND g.deleted_at IS NULL
 WHERE k.deleted_at IS NULL;
+
+-- ============================================================================
+-- 邀请码（注册管理）—— 2026-12-11 从四个迁移文件合并进来, 让全新环境一次建全:
+--   schema-registration-invites.sql
+--   schema-registration-invite-short-codes.sql
+--   schema-registration-invite-deletions.sql
+--   schema-registration-invite-numbers.sql
+-- 顺序不能乱: numbers 的初始化要读 deletions, 触发器要挂在已存在的表上。
+-- 全部 IF NOT EXISTS + 初始化带 NOT EXISTS 守卫, 对已有库重跑也是空操作。
+-- 线上老库仍可用那四个迁移单独补表(见 SKILL.md 的迁移清单)。
+-- 漏建 registration_invite_numbers 的后果: 新增邀请码直接 503
+-- 「邀请码服务暂不可用, 请检查数据库迁移」—— 2026-12-11 线上就踩过一次。
+-- ============================================================================
+
+-- 邀请码本体。邮箱/IP 成对绑定(要么都空, 要么都填), 一码一组凭证。
+CREATE TABLE IF NOT EXISTS registration_invites (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  code_hash    TEXT NOT NULL UNIQUE,
+  code_hint    TEXT NOT NULL,
+  email        TEXT COLLATE NOCASE,
+  ip_address   TEXT,
+  note         TEXT NOT NULL DEFAULT '',
+  wechat_owner TEXT,
+  wechat_seed  TEXT,
+  claim_id     TEXT UNIQUE,
+  used_at      TEXT,
+  revoked_at   TEXT,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL,
+  CHECK ((email IS NULL) = (ip_address IS NULL)),
+  CHECK ((wechat_owner IS NULL) = (wechat_seed IS NULL)),
+  CHECK ((claim_id IS NULL) = (used_at IS NULL)),
+  CHECK (used_at IS NULL OR (email IS NOT NULL AND revoked_at IS NULL))
+);
+
+-- 已用的绑定永久占用; 撤销未使用的码才释放预绑定。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_invites_email_live
+  ON registration_invites(email) WHERE email IS NOT NULL AND revoked_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_invites_ip_live
+  ON registration_invites(ip_address) WHERE ip_address IS NOT NULL AND revoked_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_invites_wechat_live
+  ON registration_invites(wechat_owner) WHERE wechat_owner IS NOT NULL AND revoked_at IS NULL;
+
+-- 六位短码的推导种子: 只存 seed + key_id, 不存码本身, 靠密钥反推还原。
+CREATE TABLE IF NOT EXISTS registration_invite_short_codes (
+  code_hash TEXT PRIMARY KEY NOT NULL REFERENCES registration_invites(code_hash) ON DELETE CASCADE,
+  seed TEXT NOT NULL CHECK (length(seed) = 32),
+  key_id TEXT NOT NULL CHECK (length(key_id) = 64)
+);
+
+-- 同一张短码表不许换密钥签发, 否则老码会在密钥漂移后静默失效。
+CREATE TRIGGER IF NOT EXISTS trg_registration_invite_key_stability
+BEFORE INSERT ON registration_invite_short_codes
+WHEN NEW.key_id <> (SELECT key_id FROM registration_invite_short_codes LIMIT 1)
+BEGIN
+  SELECT RAISE(ABORT, 'Registration invite key changed');
+END;
+
+-- 短码空间小, 需要按来源网络限次。
+CREATE TABLE IF NOT EXISTS registration_invite_attempts (
+  client_key TEXT PRIMARY KEY NOT NULL,
+  window_id INTEGER NOT NULL,
+  attempts INTEGER NOT NULL CHECK (attempts > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_registration_invite_attempts_window
+  ON registration_invite_attempts(window_id);
+
+-- 后台「删除记录」: 记录从列表消失, 但不释放已用的邮箱/IP, 旧码也不复活。
+CREATE TABLE IF NOT EXISTS registration_invite_deletions (
+  invite_id  INTEGER PRIMARY KEY REFERENCES registration_invites(id) ON DELETE CASCADE,
+  deleted_at TEXT NOT NULL
+);
+
+-- 管理端展示用的可回收编号, 与不可变行 ID 分开(写操作/审计仍用 id)。
+CREATE TABLE IF NOT EXISTS registration_invite_numbers (
+  number    INTEGER PRIMARY KEY CHECK (number > 0),
+  invite_id INTEGER UNIQUE REFERENCES registration_invites(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_registration_invite_numbers_free
+  ON registration_invite_numbers(number) WHERE invite_id IS NULL;
+
+-- 初始化: 保留已有编号, 已删记录让出空位。只跑一次, 之后靠触发器维护。
+INSERT INTO registration_invite_numbers (number, invite_id)
+SELECT i.id, CASE WHEN d.invite_id IS NULL THEN i.id ELSE NULL END
+FROM registration_invites AS i
+LEFT JOIN registration_invite_deletions AS d ON d.invite_id = i.id
+WHERE NOT EXISTS (SELECT 1 FROM registration_invite_numbers);
+
+-- 发码(手工/公众号同一条路): 先试最小空位, 没空位就接着最大值 +1。
+CREATE TRIGGER IF NOT EXISTS trg_registration_invite_assign_number
+AFTER INSERT ON registration_invites
+BEGIN
+  UPDATE registration_invite_numbers SET invite_id = NEW.id
+  WHERE number = (SELECT number FROM registration_invite_numbers WHERE invite_id IS NULL ORDER BY number LIMIT 1);
+
+  INSERT INTO registration_invite_numbers (number, invite_id)
+  SELECT (SELECT COALESCE(MAX(number), 0) + 1 FROM registration_invite_numbers), NEW.id
+  WHERE NOT EXISTS (SELECT 1 FROM registration_invite_numbers WHERE invite_id = NEW.id);
+END;
+
+-- 删记录时只回收展示编号; 邀请码行本身仍在, 码不会被重新发出去。
+CREATE TRIGGER IF NOT EXISTS trg_registration_invite_release_number
+AFTER INSERT ON registration_invite_deletions
+BEGIN
+  UPDATE registration_invite_numbers SET invite_id = NULL WHERE invite_id = NEW.invite_id;
+END;

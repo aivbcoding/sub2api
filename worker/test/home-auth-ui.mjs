@@ -19,7 +19,7 @@ const script = new Script(inline[2], { filename: 'home-page.inline.js' });
 const routes = { config: '/api/admin/register', login: '/api/admin/login' };
 const settings = { enabled: true, auto_approve: false, min_password_length: 8, invite_required: true, wechat_invite_configured: false };
 const fixtureInvite = 'aB3cD7';
-const legacyInvite = 's2a-' + 'a'.repeat(32);
+const legacyInvite = 'S2A-' + 'A'.repeat(32); // 旧长码: 已下线, 现在必须被前端拒收
 const denied = (message, status = 400) => Response.json({ error: { message } }, { status });
 const success = (data = {}) => Response.json({ ...data, ok: true });
 
@@ -245,11 +245,16 @@ test('registration works with an ordinary email field and no external verificati
   assert.match(env.at('home-auth-feedback').textContent, /邮箱地址/);
   assert.equal(env.requests.filter((r) => r.method === 'POST').length, 0);
   env.write('home-register-email', 'test@example.invalid');
+  // 旧长码已下线(2026-12-11): 只认 6 位, 长码要被前端挡下且不发请求
   env.write('home-register-invite', legacyInvite);
+  await env.enter('register');
+  assert.match(env.at('home-auth-feedback').textContent, /6 位邀请码/);
+  assert.equal(env.requests.filter((r) => r.method === 'POST').length, 0);
+  env.write('home-register-invite', fixtureInvite);
   await env.enter('register');
   const [request] = env.requests.filter((r) => r.method === 'POST');
   assert.equal(request.path, routes.config);
-  assert.equal(request.body.invite_code, legacyInvite);
+  assert.equal(request.body.invite_code, fixtureInvite);
   assert.deepEqual(Object.keys(request.body).sort(), ['email', 'invite_code', 'password', 'username']);
   assert.equal(env.resources.length, 0);
 });

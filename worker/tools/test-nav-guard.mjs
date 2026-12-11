@@ -174,7 +174,7 @@ if (inviteBody && dismissBody && inviteBatchBody) {
   let fixture = [
     { id: 11, display_number: 1, status: 'ready', code: full[0] },
     { id: 22, display_number: 2, status: 'used', code: full[1] },
-    { id: 33, display_number: 3, status: 'revoked', code: null, code_hint: 'ABCD1234' },
+    { id: 33, display_number: 3, status: 'revoked', code: null },
   ];
   const rowClicks = new Map(), copied = [], requests = [], notices = [];
   const elements = new Map();
@@ -235,10 +235,10 @@ if (inviteBody && dismissBody && inviteBatchBody) {
     toast: (message) => notices.push(message),
   });
   await run();
-  check('完整邀请码均显示，旧手工长码只显示尾号',
-    full.every((code) => list.innerHTML.includes('>' + code + '</code>')) && list.innerHTML.includes('…ABCD1234'));
+  check('完整邀请码均显示，还原不出来的只显示「不可恢复」',
+    full.every((code) => list.innerHTML.includes('>' + code + '</code>')) && list.innerHTML.includes('不可恢复'));
   rowClicks.get('copy:0')?.(); rowClicks.get('copy:1')?.();
-  check('每行复制准确保留大小写，旧码尾号不提供复制',
+  check('每行复制准确保留大小写，不可恢复的行不提供复制',
     !rowClicks.has('copy:2') && JSON.stringify(copied) === JSON.stringify(full));
   check('三种状态均可删除，只有未使用码可撤销',
     ['delete:0', 'delete:1', 'delete:2', 'revoke:0'].every(key => rowClicks.has(key)) &&

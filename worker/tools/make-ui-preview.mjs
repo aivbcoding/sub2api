@@ -42,6 +42,22 @@ const stub = `<script>
     { id: 1, title: '新模型上线: glm-5.2', content: '已接入 sensenova 上游, 客户端直接用 glm-5.2 即可。',
       status: 'draft', pinned: 0, revision: 1, created_at: '2026-09-20 11:00:00', updated_at: '2026-09-20 11:00:00' },
   ];
+  // 邀请码列表桩: 覆盖 未使用/已使用/已撤销 × 手工/公众号、有无绑定, 用来核验
+  // 「可排序表头 + 来源/绑定筛选」的实际排版。
+  const invItems = [
+    { id: 9, display_number: 9, code: 'Kp3aZq', source: 'manual', email: null, ip_address: null,
+      note: '活动 3 个', status: 'ready', used_at: null, revoked_at: null, created_at: '2026-12-11 09:12:00', updated_at: '2026-12-11 09:12:00' },
+    { id: 8, display_number: 8, code: 'UGo3Lh', source: 'manual', email: null, ip_address: null,
+      note: '', status: 'ready', used_at: null, revoked_at: null, created_at: '2026-12-11 09:12:00', updated_at: '2026-12-11 09:12:00' },
+    { id: 7, display_number: 7, code: '67PUQc', source: 'manual', email: null, ip_address: null,
+      note: '', status: 'ready', used_at: null, revoked_at: null, created_at: '2026-12-11 09:12:00', updated_at: '2026-12-11 09:12:00' },
+    { id: 5, display_number: 5, code: 'Qm7bTd', source: 'wechat', email: 'zhangsan@example.com', ip_address: '203.0.113.7',
+      note: '公众号自动发码', status: 'used', used_at: '2026-12-11 03:07:54', revoked_at: null, created_at: '2026-12-11 02:40:11', updated_at: '2026-12-11 03:07:54' },
+    { id: 4, display_number: 4, code: null, source: 'manual', email: 'lisi@example.com', ip_address: '198.51.100.9',
+      note: '', status: 'ready', used_at: null, revoked_at: null, created_at: '2026-12-05 12:50:12', updated_at: '2026-12-05 12:50:12' },
+    { id: 3, display_number: 3, code: null, source: 'manual', email: null, ip_address: null,
+      note: '密钥换过, 码不可恢复', status: 'revoked', used_at: null, revoked_at: '2026-12-05 13:10:00', created_at: '2026-12-05 03:57:38', updated_at: '2026-12-05 13:10:00' },
+  ];
   window.fetch = function (url, opts) {
     const u = String(url);
     if (u.indexOf('/api/admin/me') >= 0) return J(me);
@@ -108,6 +124,8 @@ const stub = `<script>
         { key_id: 2, key_name: '测试', requests: 310, cost: 121.3 },
       ],
     });
+    if (u.indexOf('/api/admin/registration-invites') >= 0) return J({ invites: invItems, total: 6, page: 1, page_size: 20 });
+    if (u.indexOf('/api/admin/registration') >= 0) return J({ enabled: true, auto_approve: true, wechat_invite_configured: true });
     return J({});
   };
 })();

@@ -235,6 +235,27 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .reg-list-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
   .reg-list-filter input { width: min(240px,100%); }
   .reg-list-filter select { width: auto; }
+  /* 邀请码列表的可排序表头: 整个格子是按钮, 点一次升序、再点降序;
+     当前排序列高亮 + 箭头, 别的列 hover 变色提示「这里能点」。 */
+  th.th-sort { padding: 0; }
+  th.th-sort > button {
+    display: block; width: 100%;
+    padding: 11px 14px; border: 0; border-radius: 0; background: transparent;
+    box-shadow: none; font: inherit; color: inherit; letter-spacing: inherit;
+    text-align: left; white-space: nowrap;
+  }
+  th.th-sort > button:hover { background: #eef2f7; color: var(--accent); }
+  th.th-sort.on > button { color: var(--accent); }
+  th.th-sort > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* 没排序时的「⇅」提示: 告诉人这列能点, 又不太抢眼; 悬停变蓝。 */
+  .th-sort-mark { margin-left: 5px; font-size: 10px; color: #cbd5e1; }
+  th.th-sort > button:hover .th-sort-mark { color: var(--accent); }
+  /* 批量生成后的邀请码清单: 等宽、整块可复制 */
+  .reg-codes-out {
+    width: 100%; box-sizing: border-box; padding: 10px 12px; resize: vertical;
+    border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.8;
+  }
   .reg-invite-code { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .reg-invite-code code { user-select: all; }
   .reg-invite-note { white-space: normal; min-width: 100px; max-width: 220px; overflow-wrap: anywhere; }
@@ -1253,7 +1274,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
     </div>
     <div class="field">
       <label for="reg-invite">邀请码</label>
-      <div class="inp has-btn"><input id="reg-invite" name="invite_code" maxlength="36" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="请输入邀请码（区分大小写）" required><button type="button" class="inp-btn" id="reg-invite-open" aria-haspopup="dialog">获取邀请码</button></div>
+      <div class="inp has-btn"><input id="reg-invite" name="invite_code" maxlength="6" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="请输入 6 位邀请码（区分大小写）" required><button type="button" class="inp-btn" id="reg-invite-open" aria-haspopup="dialog">获取邀请码</button></div>
     </div>
     <button class="btn primary" id="reg-btn">注 册</button>
     <div class="auth-switch">已有账号?<a id="go-login">去登录</a></div>
@@ -1840,8 +1861,8 @@ async function doRegister() {
   if (!email) { regBanner('请填写邮箱'); return; }
   if (p1.length < MIN_PASSWORD_LEN) { regBanner('密码至少 ' + MIN_PASSWORD_LEN + ' 位'); return; }
   if (p1 !== p2) { regBanner('两次输入的密码不一致'); return; }
-  if (!/^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(invite) && !/^S2A-[0-9A-F]{32}$/i.test(invite)) {
-    regBanner('请输入 6 位邀请码（区分大小写）或原有长码。'); $('#reg-invite').focus(); return;
+  if (!/^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(invite)) {
+    regBanner('请输入 6 位邀请码（区分大小写）。'); $('#reg-invite').focus(); return;
   }
 
   const body = { email, username, password: p1, invite_code: invite };
@@ -6948,18 +6969,37 @@ function registrationInviteEditor(row, tok, refresh) {
   const edit = !!row;
   const value = (key) => esc(row && row[key] || '');
   openModal(edit ? '编辑邀请码 #' + (row.display_number ?? row.id) : '新增邀请码',
-    (edit ? '' : '<p class="hint">系统自动生成 6 位邀请码，含大小写字母和数字。编号会优先使用最小的空缺号。</p>') +
+    (edit ? '' : '<p class="hint">系统自动生成 6 位邀请码，含大小写字母和数字。编号会优先使用最小的空缺号。</p>' +
+      '<div class="form-row"><label for="invite-edit-count">新增个数</label>' +
+        '<input id="invite-edit-count" type="number" min="1" max="20" step="1" value="1" inputmode="numeric" aria-describedby="invite-count-hint">' +
+        '<p class="hint" id="invite-count-hint">可填 1-20 个，一次生成多枚。批量生成不能预绑定邮箱／IP —— 每个码在首次注册时自动绑定。</p></div>') +
     '<p class="hint">邮箱和 IP 必须同时填写；都留空时，首次成功注册会自动绑定。已使用的绑定不能修改。</p>' +
     '<div class="form-row"><label for="invite-edit-email">绑定邮箱</label><input id="invite-edit-email" type="email" maxlength="190" value="' + value('email') + '" placeholder="留空则随首次注册绑定"></div>' +
     '<div class="form-row"><label for="invite-edit-ip">绑定 IP</label><input id="invite-edit-ip" maxlength="45" value="' + value('ip_address') + '" placeholder="IPv4 或 IPv6"></div>' +
     '<div class="form-row"><label for="invite-edit-note">备注</label><input id="invite-edit-note" maxlength="160" value="' + value('note') + '" placeholder="选填，请勿填写密钥"></div>',
-    '<button type="button" class="btn" id="invite-edit-cancel">取消</button><button type="button" class="btn primary" id="invite-edit-save">' + (edit ? '保存' : '生成邀请码') + '</button>');
+    '<button type="button" class="btn" id="invite-edit-cancel">取消</button><button type="button" class="btn primary" id="invite-edit-save">' +
+      (edit ? '保存' : '生成邀请码') + '</button>');
   $('#invite-edit-cancel').addEventListener('click', closeModal);
+  // 个数 > 1 时把邮箱/IP 锁掉并清空: 后端也会拒, 前端先让人看懂为什么不能填。
+  const countBox = $('#invite-edit-count');
+  if (countBox) {
+    const syncCount = () => {
+      const batch = (Number(countBox.value) || 0) > 1;
+      const emailBox = $('#invite-edit-email'), ipBox = $('#invite-edit-ip');
+      if (!emailBox || !ipBox) return;
+      emailBox.disabled = batch; ipBox.disabled = batch;
+      if (batch) { emailBox.value = ''; ipBox.value = ''; }
+    };
+    countBox.addEventListener('input', syncCount);
+  }
   const save = $('#invite-edit-save');
   save.addEventListener('click', async () => {
+    const count = edit || !countBox ? 1 : Math.floor(Number(countBox.value) || 0);
+    if (!edit && (!Number.isFinite(count) || count < 1 || count > 20)) { toast('新增个数需为 1-20 的整数。', 'err'); return; }
     const body = {
       email: $('#invite-edit-email').value.trim(), ip_address: $('#invite-edit-ip').value.trim(), note: $('#invite-edit-note').value.trim(),
     };
+    if (!edit) body.count = count;
     if (!!body.email !== !!body.ip_address) { toast('邮箱和 IP 必须同时填写或同时留空。', 'err'); return; }
     save.disabled = true;
     try {
@@ -6969,6 +7009,16 @@ function registrationInviteEditor(row, tok, refresh) {
       if (gone(tok)) return;
       if (save.isConnected) {
         if (edit) { closeModal(); toast('已保存'); }
+        else if ((result.invites || []).length > 1) {
+          const made = result.invites;
+          const codes = made.map((it) => it.code).join('\\n');
+          openModal('已生成 ' + made.length + ' 个邀请码',
+            '<p class="hint">编号：' + made.map((it) => '#' + esc(it.display_number)).join('、') + '。区分大小写，一码一用，请私下分发。</p>' +
+            '<div class="form-row"><textarea id="invite-created-codes" class="reg-codes-out" rows="' + Math.min(12, made.length + 1) + '" readonly aria-label="全部邀请码">' + esc(codes) + '</textarea></div>',
+            '<button type="button" class="btn" id="invite-created-done">完成</button><button type="button" class="btn primary" id="invite-created-copy-all">复制全部</button>', { wide: true });
+          $('#invite-created-done').addEventListener('click', closeModal);
+          $('#invite-created-copy-all').addEventListener('click', () => { void copyText(codes, '已复制 ' + made.length + ' 个邀请码'); });
+        }
         else {
           openModal('邀请码已生成 #' + (result.display_number ?? result.id),
             '<p class="hint">邀请码区分大小写。请私下发送，也可稍后从列表复制。</p><div class="form-row"><input id="invite-created-code" class="mono" aria-label="完整邀请码" readonly value="' + esc(result.code) + '"></div>',
@@ -6987,7 +7037,7 @@ function registrationInviteDismiss(row, tok, refresh, removeRecord) {
   const action = removeRecord ? '删除' : '撤销';
   openModal(action + '邀请码 #' + (row.display_number ?? row.id),
     removeRecord
-      ? '<p>删除后，记录将从列表移除，旧码不可再用。该编号可分配给新邀请码。</p><p>未使用的邮箱/IP 预绑定会释放；已注册账号及其绑定不受影响。</p>'
+      ? '<p>删除后，记录将从列表移除，该码不可再用。该编号可分配给新邀请码。</p><p>未使用的邮箱/IP 预绑定会释放；已注册账号及其绑定不受影响。</p>'
       : '<p>撤销后该邀请码无法再用于注册。未使用的邮箱/IP 预绑定将释放，记录仍可查询。</p>',
     '<button type="button" class="btn" id="invite-dismiss-cancel">取消</button><button type="button" class="btn danger" id="invite-dismiss-yes">确认' + action + '</button>');
   $('#invite-dismiss-cancel').addEventListener('click', closeModal);
@@ -7023,11 +7073,14 @@ PAGES.registration = async () => {
     '</div></div>' +
     '<div class="panel"><div class="panel-title">邀请码管理</div><div class="panel-body">' +
       '<p class="hint">新码为 6 位，区分大小写。一码仅可使用一次；注册成功后永久绑定唯一的邮箱与 IP。公众号「码小哥视界」' + (config.wechat_invite_configured ? '发码参数已配置。' : '自动发码尚未配置，可先手工生成。') + '</p>' +
-      '<p class="hint">可勾选本页记录批量删除；新增时优先使用空缺编号，旧码不会恢复。</p>' +
+      '<p class="hint">可勾选本页记录批量删除；新增时优先使用空缺编号，已删除或撤销的码不会恢复。</p>' +
       '<form class="reg-list-filter" id="reg-invite-filter" method="post">' +
-        '<input id="reg-invite-q" maxlength="36" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="编号、完整邀请码或旧码尾 8 位" aria-label="搜索邀请码">' +
+        '<input id="reg-invite-q" maxlength="36" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="邀请码编号或完整邀请码" aria-label="搜索邀请码">' +
         '<select id="reg-invite-filter-status" aria-label="邀请码状态"><option value="">全部状态</option><option value="ready">未使用</option><option value="used">已使用</option><option value="revoked">已撤销</option></select>' +
-        '<button type="submit" class="btn">查询</button><button type="button" class="btn primary" id="reg-invite-add">新增邀请码</button>' +
+        '<select id="reg-invite-filter-source" aria-label="邀请码来源"><option value="">全部来源</option><option value="manual">手工生成</option><option value="wechat">公众号发放</option></select>' +
+        '<select id="reg-invite-filter-bind" aria-label="邀请码绑定"><option value="">全部绑定</option><option value="bound">已绑定邮箱</option><option value="unbound">待绑定</option></select>' +
+        '<button type="submit" class="btn">查询</button><button type="button" class="btn" id="reg-invite-reset">重置</button>' +
+        '<button type="button" class="btn primary" id="reg-invite-add">新增邀请码</button>' +
       '</form><div id="reg-invite-list" aria-live="polite"></div>' +
     '</div></div>';
   const save = $('#btn-reg-save');
@@ -7042,23 +7095,36 @@ PAGES.registration = async () => {
     } catch (e) { if (!gone(tok)) toast(e.message, 'err'); }
     finally { if (save.isConnected) save.disabled = false; }
   });
-  let page = 1, q = '', status = '', seq = 0;
+  let page = 1, q = '', status = '', source = '', bind = '', sort = '', dir = 'desc', seq = 0;
   const list = $('#reg-invite-list');
   async function load() {
     const ticket = ++seq;
     list.innerHTML = loadingHTML('正在读取邀请码');
     try {
       const data = q
-        ? await api('/registration-invites/search', { method: 'POST', body: JSON.stringify({ page, status, q }) })
-        : await api('/registration-invites?' + new URLSearchParams({ page: String(page), status }).toString());
+        ? await api('/registration-invites/search', { method: 'POST', body: JSON.stringify({ page, status, q, source, bind, sort, dir }) })
+        : await api('/registration-invites?' + new URLSearchParams({
+            page: String(page), status, source, bind, sort, dir,
+          }).toString());
       if (gone(tok) || ticket !== seq) return;
       const pages = Math.max(1, Math.ceil(data.total / data.page_size));
       if (page > pages) { page = pages; return load(); }
       const rows = data.invites || [];
+      // 表头即排序开关: 点同列翻方向, 换列先给个符合直觉的默认(时间/编号 新的在前)。
+      const sortTh = (key, label) => {
+        const on = sort === key;
+        return '<th class="th-sort' + (on ? ' on' : '') + '"' +
+          (on ? ' aria-sort="' + (dir === 'asc' ? 'ascending' : 'descending') + '"' : '') + '>' +
+          '<button type="button" data-inv-sort="' + key + '">' + label +
+            (on ? (dir === 'asc' ? ' ↑' : ' ↓') : '<span class="th-sort-mark" aria-hidden="true">⇅</span>') + '</button></th>';
+      };
       list.innerHTML = '<div class="reg-list-filter"><button type="button" class="btn danger" id="reg-invite-batch-delete" disabled>删除选中</button></div>' +
         '<div class="table-wrap"><table><thead><tr>' +
         '<th class="col-sel"><input type="checkbox" id="reg-invite-select-all" aria-label="全选本页邀请码"' + (rows.length ? '' : ' disabled') + '></th>' +
-        '<th>编号</th><th>邀请码</th><th>来源</th><th>绑定邮箱</th><th>绑定 IP</th><th>状态</th><th>备注</th><th>创建时间</th><th>使用时间</th><th class="ops-sticky">操作</th>' +
+        sortTh('number', '编号') + sortTh('code', '邀请码') + sortTh('source', '来源') +
+        sortTh('email', '绑定邮箱') + sortTh('ip', '绑定 IP') + sortTh('status', '状态') +
+        sortTh('note', '备注') + sortTh('created', '创建时间') + sortTh('used', '使用时间') +
+        '<th class="ops-sticky">操作</th>' +
         '</tr></thead><tbody>' + (rows.length ? rows.map((r, index) => {
           const number = r.display_number ?? r.id;
           const state = r.status === 'ready' ? '未使用' : r.status === 'used' ? '已使用' : '已撤销';
@@ -7067,7 +7133,7 @@ PAGES.registration = async () => {
             : '') + '<button type="button" class="btn sm danger" data-invite-delete="' + index + '" aria-label="删除邀请码 #' + esc(number) + '">删除</button>';
           const codeCell = r.code
             ? '<span class="reg-invite-code"><code class="mono">' + esc(r.code) + '</code><button type="button" class="btn sm" data-invite-copy="' + index + '" aria-label="复制邀请码">复制</button></span>'
-            : '<span class="muted" title="原码不可恢复">' + (r.code_hint ? '…' + esc(r.code_hint) : '不可恢复') + '</span>';
+            : '<span class="muted" title="原码不可恢复">不可恢复</span>';
           return '<tr><td class="col-sel"><input type="checkbox" class="reg-invite-row" data-id="' + esc(r.id) + '" aria-label="选择邀请码 #' + esc(number) + '"></td>' +
             '<td>' + esc(number) + '</td><td>' + codeCell + '</td><td>' + (r.source === 'wechat' ? '公众号' : '手工') +
             '</td><td>' + esc(r.email || '待绑定') + '</td><td class="mono">' + esc(r.ip_address || '待绑定') + '</td><td>' + state +
@@ -7079,15 +7145,18 @@ PAGES.registration = async () => {
         '<button type="button" class="btn sm" id="reg-invite-next"' + (page >= pages ? ' disabled' : '') + '>下一页</button></div>';
       const refresh = (first) => {
         if (first) {
-          page = 1; q = ''; status = '';
-          $('#reg-invite-q').value = ''; $('#reg-invite-filter-status').value = '';
+          page = 1; q = ''; status = ''; source = ''; bind = ''; sort = ''; dir = 'desc';
+          $('#reg-invite-q').value = '';
+          $('#reg-invite-filter-status').value = '';
+          $('#reg-invite-filter-source').value = '';
+          $('#reg-invite-filter-bind').value = '';
         }
         return load();
       };
       bindBatchDelete({
         scope: list, rowSel: '.reg-invite-row', allSel: '#reg-invite-select-all', btnSel: '#reg-invite-batch-delete',
         endpoint: '/registration-invites', isStale: () => gone(tok), reload: () => { void refresh(); },
-        extraHint: '未使用的旧码将失效并释放预绑定；已注册账号与绑定不变。空缺编号可分配给新邀请码。',
+        extraHint: '未使用的码将失效并释放预绑定；已注册账号与绑定不变。空缺编号可分配给新邀请码。',
         describeSelection: (ids) => '邀请码编号：' + rows.filter(row => ids.includes(row.id)).map(row => '#' + (row.display_number ?? row.id)).join('、'),
         successText: (r) => '已删除 ' + r.deleted + ' 条邀请码' + (r.skipped ? '，跳过 ' + r.skipped + ' 条已删除或不存在的记录' : ''),
       });
@@ -7098,6 +7167,13 @@ PAGES.registration = async () => {
       list.querySelectorAll('[data-invite-edit]').forEach((btn) => btn.addEventListener('click', () => registrationInviteEditor(rows[Number(btn.dataset.inviteEdit)], tok, refresh)));
       list.querySelectorAll('[data-invite-revoke]').forEach((btn) => btn.addEventListener('click', () => registrationInviteDismiss(rows[Number(btn.dataset.inviteRevoke)], tok, refresh, false)));
       list.querySelectorAll('[data-invite-delete]').forEach((btn) => btn.addEventListener('click', () => registrationInviteDismiss(rows[Number(btn.dataset.inviteDelete)], tok, refresh, true)));
+      list.querySelectorAll('[data-inv-sort]').forEach((btn) => btn.addEventListener('click', () => {
+        const key = btn.dataset.invSort;
+        if (sort === key) dir = dir === 'asc' ? 'desc' : 'asc';
+        else { sort = key; dir = (key === 'created' || key === 'used' || key === 'number') ? 'desc' : 'asc'; }
+        page = 1;
+        void load();
+      }));
       $('#reg-invite-prev').addEventListener('click', () => { page--; void load(); });
       $('#reg-invite-next').addEventListener('click', () => { page++; void load(); });
     } catch (e) {
@@ -7105,18 +7181,27 @@ PAGES.registration = async () => {
       list.innerHTML = '<p class="hint" role="alert">' + esc(e.message) + '</p>';
     }
   }
+  const resetFilters = () => {
+    page = 1; q = ''; status = ''; source = ''; bind = ''; sort = ''; dir = 'desc';
+    $('#reg-invite-q').value = '';
+    $('#reg-invite-filter-status').value = '';
+    $('#reg-invite-filter-source').value = '';
+    $('#reg-invite-filter-bind').value = '';
+  };
   $('#reg-invite-add').addEventListener('click', () => registrationInviteEditor(null, tok, () => {
-    page = 1; q = ''; status = '';
-    $('#reg-invite-q').value = ''; $('#reg-invite-filter-status').value = '';
+    resetFilters();
     return load();
   }));
   $('#reg-invite-filter').addEventListener('submit', (event) => {
     event.preventDefault();
     page = 1;
     status = $('#reg-invite-filter-status').value;
+    source = $('#reg-invite-filter-source').value;
+    bind = $('#reg-invite-filter-bind').value;
     q = $('#reg-invite-q').value.trim();
     void load();
   });
+  $('#reg-invite-reset').addEventListener('click', () => { resetFilters(); void load(); });
   await load();
 };
 
