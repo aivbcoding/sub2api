@@ -39,6 +39,7 @@ import {
 } from './protocol';
 import { ENTRY_SEGMENT_BLOCKLIST, errorResponse } from './gateway';
 import { DEFAULT_PRICE, DEFAULT_PRICE_SETTING, parseDefaultPrice } from './billing';
+import { syncGroupModelIndex } from './group-model-index';
 
 /** 微美元 -> 数值 */
 const fromMicro = (v: unknown): number => Number(v ?? 0) / 1e8;
@@ -2279,8 +2280,16 @@ async function handleGroups(
       .bind(...binds)
       .run();
 
-    await auditLog(env, auth.admin, 'update', 'group', id, JSON.stringify(body).slice(0, 500), req);
-    return json({ ok: true });
+    // 保存分组模型关联后, 把选中的「平台::模型」并集写回绑定账号的 model_index,
+    // 让网关的自动发现路由立刻认得这些模型 (GET /accounts/:id/models 仍保持只读)。
+    let indexSync = { accounts: 0, models: 0 };
+    if (body.model_allowlist !== undefined) {
+      indexSync = await syncGroupModelIndex(env, id, body.model_allowlist);
+    }
+    const auditDetail = `${JSON.stringify(body).slice(0, 500)} | index_sync accounts=${indexSync.accounts} models=${indexSync.models}`;
+
+    await auditLog(env, auth.admin, 'update', 'group', id, auditDetail, req);
+    return json({ ok: true, index_sync: indexSync });
   }
 
   if (method === 'DELETE' && id !== null) {
@@ -2544,7 +2553,7 @@ async function handleAccounts(
 
   // 模型获取: GET /accounts/:id/models —— 拉取该上游真实模型列表
   if (method === 'GET' && id !== null && parts[2] === 'models') {
-    return await fetchAccountModels(env, id, auth, req);
+    return await fetchAccountModels(env, id);
   }
 
   if (method === 'GET') {
@@ -3205,43 +3214,15 @@ function extractModelIds(payload: unknown): { id: string; raw?: string }[] {
 }
 
 /**
- * 把「模型获取」的结果写进 `accounts.model_index`
- *
- * 为什么必须落库: 网关要靠它做**自动发现路由** —— 请求的模型名(如新版 glm-4.6)
- * 出现在这个列表里, 就会被自动派发到本账号所在平台, 用户无需为此改任何配置。
- *
- * 存空数组也是有效状态("该上游没有模型") —— 用来覆盖上一次的旧列表,
- * 避免账号换了上游之后旧模型名还残留在索引里误导路由。
- */
-async function persistModelIndex(
-  env: Env,
-  accountId: number,
-  models: string[],
-): Promise<void> {
-  try {
-    const clean = [...new Set(models.map((m) => String(m ?? '').trim()).filter(Boolean))].sort();
-    await env.DB.prepare(
-      `UPDATE accounts SET model_index = ?1, updated_at = datetime('now') WHERE id = ?2`,
-    )
-      .bind(JSON.stringify(clean), accountId)
-      .run();
-  } catch {
-    // 该列可能尚未迁移 —— 退化为"没有索引", 路由回落到路径推断, 不影响正常请求
-  }
-}
-
-/**
  * GET /accounts/:id/models —— 拉取该上游账号真实提供的模型列表。
  *
  * 和「连通性测试」的区别: 测试只回答"通不通 / 凭证对不对", 这里回答"这个上游到底有哪些模型"。
- * 拿到之后前端可以按「平台名 + 模型 ID」生成别名建议, 用户确认后写回账号的 model_aliases。
+ *
+ * 🚨 只读接口(2026-12-14 老板明确): 不写 accounts.model_index、不写审计。
+ * 前端拿到后只做展示/候选; 真正落库只发生在用户点「保存别名到该账号」
+ * (PUT /accounts/:id 写 model_aliases)。分组「模型关联」打开时也是走这里只拉不写。
  */
-async function fetchAccountModels(
-  env: Env,
-  id: number,
-  auth: AdminAuthResult,
-  req: Request,
-): Promise<Response> {
+async function fetchAccountModels(env: Env, id: number): Promise<Response> {
   const account = await env.DB.prepare(
     `SELECT * FROM accounts WHERE id = ?1 AND deleted_at IS NULL`,
   )
@@ -3267,6 +3248,7 @@ async function fetchAccountModels(
           : `上游返回 HTTP ${res.status}。`;
       return json({
         ok: false,
+        read_only: true,
         status: res.status,
         latency_ms: latency,
         models: [],
@@ -3280,6 +3262,7 @@ async function fetchAccountModels(
     } catch {
       return json({
         ok: false,
+        read_only: true,
         status: res.status,
         latency_ms: latency,
         models: [],
@@ -3288,22 +3271,13 @@ async function fetchAccountModels(
     }
 
     const models = extractModelIds(payload);
-    // 把结果落到 accounts.model_index —— 这是「新模型自动归到中转」的数据来源。
-    // 失败不影响本次响应: 拿不到就下次再存, 不该因为写库失败而让用户看不到模型列表。
+    // 只拉不写: 这里绝不改 accounts.model_index, 也不记审计。
+    // 要落库就走「模型管理 → 别名设置 → 保存别名到该账号」的 PUT。
     const modelIds = models.map((m) => m.id);
-    await persistModelIndex(env, id, modelIds);
-    await auditLog(
-      env,
-      auth.admin,
-      'list_models',
-      'account',
-      id,
-      `platform=${account.platform} count=${models.length}`,
-      req,
-    );
 
     return json({
       ok: true,
+      read_only: true,
       status: res.status,
       latency_ms: latency,
       protocol,
@@ -3317,6 +3291,7 @@ async function fetchAccountModels(
   } catch (e) {
     return json({
       ok: false,
+      read_only: true,
       status: 0,
       models: [],
       message: `Network error: ${(e as Error).message}`,

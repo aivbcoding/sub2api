@@ -826,6 +826,84 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .modal.wide .modal-head small {
     margin-left: auto; font-weight: 400; color: var(--muted); font-size: 11.5px;
   }
+  /* ---- 分组「模型关联」弹窗专属美化(只作用于 .gm-body, 不改其它弹窗) ----
+     2026-12-14: 固定弹窗高度 —— 外层不滚, **只有候选列表 .gm-panel 滚**(单一滚动条);
+     平台 tab 走 el-tab 下划线风格、单行可左右滚动(带箭头); 说明默认折叠可展开;
+     获取按钮移到底部 foot。层级: .gm-body 挂在 .modal-body 上。 */
+  .modal.wide .modal-body.gm-body {
+    display: flex; flex-direction: column; overflow: hidden; padding: 0; background: #fff;
+  }
+  /* 可折叠说明区(默认收起): summary 即开关, 展开后才占高度 */
+  .gm-help { flex: 0 0 auto; border-bottom: 1px solid var(--border); }
+  .gm-help summary {
+    cursor: pointer; padding: 9px 22px; font-size: 12px; font-weight: 600;
+    color: var(--muted); list-style: none; user-select: none;
+  }
+  .gm-help summary::-webkit-details-marker { display: none; }
+  .gm-help summary::before { content: '\u25B8'; display: inline-block; margin-right: 6px; }
+  .gm-help[open] summary::before { content: '\u25BE'; }
+  .gm-help-body { padding: 0 22px 12px; }
+  .gm-intro {
+    margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.9;
+  }
+  .gm-intro b { color: var(--text); font-weight: 600; }
+  .gm-intro code {
+    background: var(--border); padding: 1px 5px; border-radius: 4px; font-size: 11.5px;
+  }
+  .gm-tip { margin: 8px 0 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+  /* el-tab 风格: 单行不换行, 横向可滚动, 隐藏原生滚动条, 两侧箭头翻页 */
+  .gm-tabbar {
+    flex: 0 0 auto; display: flex; align-items: stretch;
+    border-bottom: 1px solid var(--border); background: #fff;
+  }
+  .gm-tab-arrow {
+    flex: 0 0 30px; border: 0; background: #fff; color: var(--muted);
+    font-size: 18px; line-height: 1; cursor: pointer;
+  }
+  .gm-tab-arrow:hover { color: var(--accent); background: var(--bg); }
+  .gm-tabs {
+    flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap;
+    gap: 2px; margin: 0; padding: 0 4px; border: 0;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  }
+  .gm-tabs::-webkit-scrollbar { height: 0; }
+  .gm-tabs .page-tab {
+    flex: 0 0 auto; white-space: nowrap; border: 0; border-bottom: 2px solid transparent;
+    border-radius: 0; margin: 0; padding: 11px 14px; font-size: 12.5px;
+    background: transparent; color: var(--muted);
+  }
+  .gm-tabs .page-tab:hover { color: var(--text); }
+  .gm-tabs .page-tab.active {
+    color: var(--accent); border-bottom-color: var(--accent); background: transparent;
+  }
+  /* 唯一的滚动区: 候选列表吃满剩余高度, 内部滚 */
+  .gm-panel {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  }
+  .gm-allrow, .gm-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 10px; border-radius: 7px; cursor: pointer;
+  }
+  .gm-allrow input, .gm-row input { width: auto; accent-color: var(--accent); flex: 0 0 auto; }
+  .gm-row .mono { font-size: 12.5px; }
+  .gm-row { border-bottom: 1px solid var(--border); }
+  .gm-row:last-child { border-bottom: 0; }
+  .gm-row:hover { background: var(--bg); }
+  .gm-allrow {
+    position: sticky; top: 0; z-index: 1; margin-bottom: 4px;
+    background: var(--bg); border: 1px solid var(--border);
+    font-weight: 600; font-size: 12.5px;
+  }
+  .gm-allrow b { color: var(--accent); }
+  .gm-note {
+    font-size: 12px; color: var(--muted); line-height: 1.6;
+    padding: 8px 10px; margin-bottom: 6px; background: #fffbea;
+    border: 1px solid #fde68a; border-radius: 7px;
+  }
+  .gm-foot-badge {
+    margin-right: auto; display: inline-block; padding: 5px 14px; border-radius: 14px;
+    font-weight: 600; font-size: 13px; background: var(--accent); color: #fff;
+  }
   /* 左右两列**各自独立滚动**: 滚正文时目录纹丝不动(反过来也一样)。
      高度链: .modal-body(flex 列容器) → .doc-layout(flex:1 撑满) → 两列 stretch 撑满。
      🚨 别把这里的 flex:1 改回 height:100% —— 理由见上面 .modal.wide .modal-body 那段。 */
@@ -3034,8 +3112,9 @@ async function groupAccountsForm(g) {
 //   · 全不选保存 = 写 null = 清空白名单 = 不过滤(展示分组内全部模型)。
 async function groupModelsForm(g) {
   openModal('模型关联 · ' + g.name, loadingHTML(),
-    '<button class="btn" id="m-cancel">取消</button><button class="btn primary" id="m-save">保存关联</button>',
-    { wide: true });
+    '<button class="btn" id="gm-fetch">重新获取当前平台模型</button>' +
+      '<button class="btn" id="m-cancel">取消</button><button class="btn primary" id="m-save">保存关联</button>',
+    { wide: true, bodyClass: 'gm-body' });
   // 先挂上取消 —— 加载期间也要能关掉弹窗
   $('#m-cancel').addEventListener('click', closeModal);
 
@@ -3079,20 +3158,6 @@ async function groupModelsForm(g) {
   };
   let byPlatform = buildByPlatform();
 
-  // 还没声明过任何模型的绑定账号(model_index 与别名键都空) ——
-  // 典型场景: 刚新增的上游账号还没跑过「模型获取」, 以前只能去
-  // 「模型管理」页获取, 现在弹窗内点按钮直接补(见 runDiscover)。
-  const missingAccts = () => accts.filter((a) => {
-    let list = a.model_index;
-    if (typeof list === 'string') { try { list = JSON.parse(list); } catch (e) { list = []; } }
-    const hasIdx = Array.isArray(list) && list.length > 0;
-    let hasAlias = false;
-    if (a.model_aliases && typeof a.model_aliases === 'object') {
-      for (const k of Object.keys(a.model_aliases)) { if (String(k || '').trim()) { hasAlias = true; break; } }
-    }
-    return !hasIdx && !hasAlias;
-  });
-
   // 已选状态: cur = Map('平台::模型' -> 保存条目字符串); orphanSel = 候选里
   // 找不到、原样保留的旧条目(勾着才会保存)。旧格式纯模型名按大小写不敏感
   // 匹配全部平台候选(旧语义=对所有平台生效), 保存时升级为 平台::模型。
@@ -3132,6 +3197,51 @@ async function groupModelsForm(g) {
   };
   applySelection(g.model_allowlist || []);
 
+  // 2026-12-14 老板再要求: 「有选择再获取模型, 不要弹窗就全部获取」。
+  // 打开弹窗只读本分组账号库里已有的 model_index + 自定义别名(不调上游);
+  // 切到某个平台 tab 时才拉**该平台**绑定账号的官方模型, 与该平台的别名合并显示。
+  // refreshOfficial 仍是底层原语: 拉一批账号 -> 回填 model_index -> 重建候选;
+  // fetchPlatform 按平台包一层并记住"本窗口已拉过", 避免来回切 tab 反复请求;
+  // 手动「重新获取」按钮强制重拉当前平台。
+  // GET /accounts/:id/models 只读(只拉不写), 落库只在别名保存的 PUT / 保存关联的 PUT。
+  const fetchedPlats = new Set();
+  const refreshOfficial = async (targets) => {
+    if (!targets.length) return { ok: 0, fail: 0 };
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 12000) : null;
+    let results;
+    try {
+      results = await Promise.allSettled(targets.map((a) =>
+        api('/accounts/' + a.id + '/models', ctl ? { signal: ctl.signal } : {})));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    let ok = 0, fail = 0;
+    results.forEach((r, i) => {
+      const data = r.status === 'fulfilled' ? r.value : null;
+      if (data && data.ok && Array.isArray(data.models) && data.models.length) {
+        targets[i].model_index = data.models;
+        ok++;
+      } else fail++;
+    });
+    if (ok) {
+      // 官方模型刷新后整表重建: 官方 model_index + 自定义别名键, 按平台合并去重。
+      byPlatform = buildByPlatform();
+      applySelection(Array.from(cur.values()).concat(Array.from(orphanSel)));
+    }
+    return { ok, fail };
+  };
+  // 拉某平台的官方模型(force=true 忽略"已拉过"缓存强制重拉)
+  const fetchPlatform = async (platform, force) => {
+    if (!platform || platform === ORPHAN) return { ok: 0, fail: 0 };
+    if (!force && fetchedPlats.has(platform)) return { ok: 0, fail: 0, cached: true };
+    const targets = accts.filter((a) => a.platform === platform);
+    if (!targets.length) return { ok: 0, fail: 0 };
+    const r = await refreshOfficial(targets);
+    if (r.ok) fetchedPlats.add(platform);
+    return r;
+  };
+
   const bodyEl = document.querySelector('.modal-body');
   if (!bodyEl) return;
 
@@ -3160,29 +3270,32 @@ async function groupModelsForm(g) {
       ? saveValue.slice(saveValue.indexOf('::') + 2)
       : saveValue;
     const checked = kind === 'cand' ? cur.has(saveValue) : orphanSel.has(saveValue);
-    return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border);font-weight:400">' +
-      '<input type="checkbox" class="gm-item" data-kind="' + kind + '" value="' + esc(saveValue) + '" style="width:auto"' +
+    return '<label class="gm-row">' +
+      '<input type="checkbox" class="gm-item" data-kind="' + kind + '" value="' + esc(saveValue) + '"' +
         (checked ? ' checked' : '') + '>' +
-      '<span class="mono" style="font-size:12px">' + esc(model) + '</span>' +
+      '<span class="mono">' + esc(model) + '</span>' +
     '</label>';
   };
 
   const allRow = (n) => {
     // 表头实时已选数: 当前档已勾选的条目数
     const sel = curTab === ORPHAN ? orphanSel.size : platSelCount(curTab);
-    return '<label style="display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid var(--border);font-weight:600;background:var(--bg);position:sticky;top:0">' +
-      '<input type="checkbox" id="gm-all" style="width:auto">' +
-      '全选 / 取消全选(本档已选 <b id="gm-tab-count" style="color:#2563eb">' + sel + '</b> / 共 ' + n + ' 个)' +
+    return '<label class="gm-allrow">' +
+      '<input type="checkbox" id="gm-all">' +
+      '全选 / 取消全选(本档已选 <b id="gm-tab-count">' + sel + '</b> / 共 ' + n + ' 个)' +
     '</label>';
   };
 
   const renderPanel = () => {
     const panel = $('#gm-panel');
     if (!panel) return;
+    // 换档重建内容时重置滚动 —— 否则上一档滚到底的位置会带到新档,
+    // 新列表看起来"跑到 tab 下面/被切掉"。innerHTML 替换不会自动清 scrollTop。
+    panel.scrollTop = 0;
     if (curTab === ORPHAN) {
       const items = Array.from(orphanSel);
       panel.innerHTML = allRow(items.length) +
-        '<div class="muted" style="font-size:12px;padding:6px 0">这些条目在当前候选里已经找不到(上游下架或旧格式手填), 不勾选会在保存时移除。</div>' +
+        '<div class="gm-note">这些条目在当前候选里已经找不到(上游下架或旧格式手填), 不勾选会在保存时移除。</div>' +
         items.map((s) => itemRow(s, 'orphan')).join('');
     } else {
       const names = Array.from(byPlatform[curTab].keys()).sort();
@@ -3212,75 +3325,68 @@ async function groupModelsForm(g) {
     if (plats.indexOf(curTab) === -1 && !(curTab === ORPHAN && orphanSel.size)) {
       curTab = plats[0] || ORPHAN;
     }
-    const miss = missingAccts();
-
     bodyEl.innerHTML =
-      '<div class="muted" style="font-size:12px;margin-bottom:8px">' +
-        '勾选本分组可用的模型, 按上游平台分档, 支持逐档全选。' +
-        '<b>唯一 id = 平台::模型</b> —— 同名模型在不同平台互不影响, 且区分大小写。' +
-        '保存后, 该分组用户的 <code>/v1/models</code> 只展示勾选的模型(按平台过滤)。' +
-        '<b>全部不选 = 不过滤</b>(展示分组内全部模型)。' +
-      '</div>' +
-      (miss.length
-        ? '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">' +
-            '<button class="btn sm" id="gm-fetch">从上游获取模型</button>' +
-            '<span class="muted" style="font-size:12px">' + miss.length + ' 个绑定账号还没拉取过模型列表 —— 直接点左侧按钮获取,' +
-            '与「模型管理」页的获取同源同效, 不用离开本弹窗。</span>' +
-          '</div>'
-        : '') +
+      '<details class="gm-help">' +
+        '<summary>使用说明与拉取规则(点此展开)</summary>' +
+        '<div class="gm-help-body">' +
+          '<div class="gm-intro">' +
+            '<div>勾选本分组可用的模型, 按上游平台分档, 支持逐档全选。</div>' +
+            '<div><b>唯一 id = 平台::模型</b> —— 同名模型在不同平台互不影响, 且区分大小写。</div>' +
+            '<div>保存后, 该分组用户的 <code>/v1/models</code> 只展示勾选的模型(按平台过滤); <b>全部不选 = 不过滤</b>(展示分组内全部模型)。</div>' +
+          '</div>' +
+          '<p class="gm-tip">点平台标签时才拉取该平台的官方模型, 并与该平台的自定义模型(别名)合并显示; ' +
+          '打开窗口不会自动拉取。上游不支持 /v1/models 时仍能选到手填的自定义模型; 点底部「重新获取当前平台模型」可重拉当前平台。</p>' +
+        '</div>' +
+      '</details>' +
       (plats.length || orphanSel.size
-        ? '<div class="page-tabs" id="gm-tabs" style="margin-bottom:0">' + tabsHtml() + '</div>' +
-          '<div id="gm-panel" style="max-height:46vh;overflow-y:auto;border:1px solid var(--border);border-top:0;padding:0 10px"></div>'
+        ? '<div class="gm-tabbar">' +
+            '<button type="button" class="gm-tab-arrow" id="gm-tab-prev" aria-label="向左滚动">&#8249;</button>' +
+            '<div class="page-tabs gm-tabs" id="gm-tabs">' + tabsHtml() + '</div>' +
+            '<button type="button" class="gm-tab-arrow" id="gm-tab-next" aria-label="向右滚动">&#8250;</button>' +
+          '</div>' +
+          '<div class="gm-panel" id="gm-panel"></div>'
         : (accts.length
-            ? '<div class="empty">绑定的账号都还没声明模型 —— 点上方「从上游获取模型」,或到「模型管理」页获取后再回来。</div>'
+            ? '<div class="empty">绑定账号暂未返回模型(上游可能不支持 /v1/models) —— 可点底部「重新获取当前平台模型」,或到「模型管理 → 别名设置」补充自定义模型。</div>'
             : '<div class="empty">该分组还没有绑定上游账号。先到「上游账号」把账号绑定到本分组。</div>'));
 
     // 总的已选数徽标: 放到底部按钮区, 紧贴「取消」按钮左侧。只插一次, 之后只更新数字
     const footEl = document.querySelector('.modal-foot');
     if (footEl && !$('#gm-count')) {
       footEl.insertAdjacentHTML('afterbegin',
-        '<span style="margin-right:auto;display:inline-block;padding:4px 12px;border-radius:14px;' +
-          'font-weight:600;font-size:13px;background:#2563eb;color:#fff">已选 <span id="gm-count">' +
+        '<span class="gm-foot-badge">已选 <span id="gm-count">' +
           (cur.size + orphanSel.size) + '</span> 个模型</span>');
     }
     updateCountBadge();
     renderPanel();
   };
 
-  // 弹窗内直接「从上游获取模型」: 对还没声明模型的绑定账号逐个调
-  // GET /accounts/:id/models —— 与「模型管理」页的获取按钮**同一个接口**,
-  // 后端会顺手把结果写进 accounts.model_index, 两边操作互不影响。
-  // 拿不到(上游没实现 /v1/models 等)只计数不中断, 最后汇总提示。
+  // 手动「重新获取当前平台模型」: 强制重拉当前 tab 平台(忽略"已拉过"缓存)。
+  // GET /accounts/:id/models 只读, 不写库也不记审计; 只有「模型管理 → 别名设置 → 保存别名」
+  // 和「保存关联」才会落库。这里仅做本地回填 + 重建候选。
   const runDiscover = async () => {
     const btn = $('#gm-fetch');
-    const targets = missingAccts();
-    if (!btn || btn.disabled || !targets.length) return;
+    if (!btn || btn.disabled || !accts.length || curTab === ORPHAN) return;
     btn.disabled = true;
-    let okN = 0, failN = 0;
-    for (let i = 0; i < targets.length; i++) {
-      const a = targets[i];
-      btn.textContent = '获取中… (' + (i + 1) + '/' + targets.length + ')';
-      try {
-        const r = await api('/accounts/' + a.id + '/models');
-        if (r && r.ok && Array.isArray(r.models) && r.models.length) {
-          a.model_index = r.models;   // 本地回填, missingAccts() 随之清零
-          okN++;
-        } else {
-          failN++;
-        }
-      } catch (e) {
-        failN++;
-      }
+    btn.textContent = '获取中…';
+    let r;
+    try {
+      r = await fetchPlatform(curTab, true);
+    } finally {
+      // 按钮在 footer, renderShell 不重建它 —— 手动复原
+      btn.disabled = false;
+      btn.textContent = '重新获取当前平台模型';
     }
-    // 勾选状态不能丢: 拿当前已选集对重建后的候选重新匹配一遍
-    const prevSel = Array.from(cur.values()).concat(Array.from(orphanSel));
-    byPlatform = buildByPlatform();
-    applySelection(prevSel);
     renderShell();
-    if (okN) toast('获取完成: ' + okN + ' 个账号成功' + (failN ? ', ' + failN + ' 个失败' : ''));
-    else toast('获取失败: 上游未返回模型列表(可能未实现该接口), 可到「模型管理」页查看详情', 'err');
+    if (r.ok) toast('获取完成: ' + curTab + ' 平台 ' + r.ok + ' 个账号成功' +
+      (r.fail ? ', ' + r.fail + ' 个失败或没有模型(已保留手填的自定义模型)' : ''));
+    else toast('未拉到 ' + curTab + ' 平台的官方模型, 已保留手填的自定义模型(可到「模型管理 → 别名设置」补充)', 'err');
   };
 
+  // 弹窗打开: 默认停在排序后的第一个平台 tab, 主动拉取**该 tab**的官方上游模型,
+  // 与别名合并成最终候选(refreshOfficial 内重建 + applySelection 重新匹配已选),
+  // 再一次性渲染 —— 用户看到的就是"官方+别名合并 + 已选已初始化"的最终态。
+  // 其余 tab 仍是切到时才拉(不要弹窗就把所有平台全拉一遍)。
+  if (curTab !== ORPHAN) await fetchPlatform(curTab, false);
   renderShell();
 
   // 勾选状态存在 cur/orphanSel 里 —— 切 tab 重渲染不会丢其它档的勾选
@@ -3313,19 +3419,54 @@ async function groupModelsForm(g) {
     if (t.id !== 'gm-all') syncAllBox();
   });
 
-  // 切平台档: 只重渲染面板, 不重新取数; 「从上游获取模型」按钮走 runDiscover
-  bodyEl.addEventListener('click', (e) => {
+  // 切平台档: 先就地渲染(显示库里已有模型), 首次切到某平台才拉该平台的官方模型;
+  // 已拉过的平台直接切, 不重复请求(想强制重拉点底部「重新获取当前平台模型」)。
+  const activateTab = () => {
+    const strip = $('#gm-tabs');
+    let activeEl = null;
+    document.querySelectorAll('#gm-tabs .page-tab').forEach((x) => {
+      const on = x.getAttribute('data-gmtab') === curTab;
+      x.classList.toggle('active', on);
+      if (on) activeEl = x;
+    });
+    // el-tab: 只横向滚动标签条本身, 让选中项进入可视区。
+    // 🚨 绝不能用 scrollIntoView —— 它会连带滚动所有祖先(页面/.main/弹窗),
+    // 把整个弹窗顶上去, 列表看着就"跑到 tab 下面/错位"。
+    if (strip && activeEl && typeof strip.scrollTo === 'function' &&
+        typeof activeEl.offsetLeft === 'number') {
+      const left = activeEl.offsetLeft - (strip.clientWidth - activeEl.offsetWidth) / 2;
+      strip.scrollLeft = Math.max(0, left);
+    }
+  };
+  // el-tab 左右箭头: 横向滚动标签条
+  const scrollTabs = (dir) => {
+    const strip = $('#gm-tabs');
+    if (strip && typeof strip.scrollBy === 'function') {
+      strip.scrollBy({ left: dir * 260, behavior: 'smooth' });
+    }
+  };
+  bodyEl.addEventListener('click', async (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
+    if (t.id === 'gm-tab-prev' || t.closest('#gm-tab-prev')) { scrollTabs(-1); return; }
+    if (t.id === 'gm-tab-next' || t.closest('#gm-tab-next')) { scrollTabs(1); return; }
     if (t.id === 'gm-fetch' || t.closest('#gm-fetch')) { runDiscover(); return; }
     const tab = t.closest('[data-gmtab]');
     if (!tab) return;
-    curTab = tab.getAttribute('data-gmtab') || curTab;
-    document.querySelectorAll('#gm-tabs .page-tab').forEach((el) => {
-      el.classList.toggle('active', el.getAttribute('data-gmtab') === curTab);
-    });
+    const target = tab.getAttribute('data-gmtab') || curTab;
+    curTab = target;
+    activateTab();
     renderPanel();
+    if (curTab === ORPHAN || fetchedPlats.has(curTab)) return;
+    const r = await fetchPlatform(target, false);
+    if (curTab !== target) return; // 拉取期间用户又切了 tab -> 不覆盖当前档
+    if (r.ok) renderShell();       // 拉到官方模型 -> 候选重建(保留勾选)
+    else if (r.fail) toast('未拉到 ' + target + ' 平台的官方模型, 已保留手填的自定义模型', 'err');
   });
+  // 获取按钮现在在 footer(.modal-foot), 不在 bodyEl 内 —— 直接绑点击。
+  // 主体委托里的 gm-fetch 分支保留, 兼容测试桩从 body 触发的路径。
+  const fetchBtn = $('#gm-fetch');
+  if (fetchBtn) fetchBtn.addEventListener('click', runDiscover);
 
   $('#m-save').addEventListener('click', async () => {
     // 候选条目 = '平台::模型' 复合格式(后端 /v1/models 按平台过滤);
@@ -5099,6 +5240,7 @@ function modelsAliasFetchView(accts) {
       '<div class="panel-body">' +
         '<p class="hint">' +
           '对着某个上游账号发一次 <code>GET 模型列表</code>, 把对方<b>实际提供</b>的模型 ID 抓回来。' +
+          '<b>获取只拉不写</b>, 不会改动账号已有数据; 只有点「保存别名到该账号」才会落库。' +
           '拿到之后可按「平台名 + 模型 ID」一键生成别名, 批量写回该账号。' +
           '请求地址取该账号配置的 <b>Base URL</b>(第三方中转); 只有没配 Base URL 时才用官方默认域名。' +
         '</p>' +
